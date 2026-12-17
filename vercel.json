@@ -1,0 +1,6 @@
+{
+  "buildCommand": "node web/build.js",
+  "outputDirectory": "public",
+  "installCommand": "",
+  "framework": null
+}

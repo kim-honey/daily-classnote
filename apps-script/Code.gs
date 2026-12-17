@@ -65,7 +65,9 @@ function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle(APP_NAME)
     .setFaviconUrl(FAVICON_URL)
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    // Vercel 앞문 페이지 안에 이 앱을 넣을 수 있게 허락 (구글은 "모든 사이트 허락"만 제공)
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 /**
