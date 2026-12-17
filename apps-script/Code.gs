@@ -394,8 +394,72 @@ function getHome(token) {
     weekdayName: WEEKDAY_NAMES[weekdayOf_(today)],
     periods: day.periods,
     isOverride: day.isOverride,
-    notices: notices
+    notices: notices,
+    records: me.role === 'student' ? periodRecordsOf_(me.user_id, today) : {}
   };
+}
+
+/* ===================== 4단계: 교시 기록 ===================== */
+
+/** 이해도 이모지 3단계 (PRD R-4) */
+var UNDERSTANDING = ['😀', '😐', '😵'];
+var LEARNED_MAX = 100; // 배운 것 한 줄 최대 글자 수
+
+/**
+ * [학생] 교시 기록 저장 (오늘만). 배운 것 한 줄과 이해도 둘 다 필수.
+ * 이미 있으면 고치고, 바뀐 칸은 record_revisions에 이력으로 남긴다 (PRD H-2).
+ */
+function savePeriodRecord(token, period, learned, understanding) {
+  var me = requireUser_(token, 'student');
+  var today = today_();
+  var p = toNumber_(period);
+  if (p < 1 || p > PERIODS) throw new Error('교시를 다시 골라 주세요.');
+  learned = safeText_(clean_(learned).replace(/\s+/g, ' '));
+  if (!learned) throw new Error('배운 것을 한 줄 적어 주세요.');
+  if (learned.length > LEARNED_MAX) throw new Error('한 줄은 ' + LEARNED_MAX + '자까지 쓸 수 있어요.');
+  understanding = clean_(understanding);
+  if (UNDERSTANDING.indexOf(understanding) < 0) throw new Error('이해도 이모지를 골라 주세요.');
+
+  var subject = dayTimetable_(me.class_code, today).periods[p - 1].subject;
+  if (!subject) throw new Error('오늘 ' + p + '교시는 수업이 없어요.');
+
+  return withLock_(function () {
+    var now = now_();
+    var old = readAll_('period_records').filter(function (r) {
+      return r.student_id === me.user_id && r.date === today && Number(r.period) === p;
+    })[0];
+    if (!old) {
+      appendRow_('period_records', {
+        record_id: newId_(), student_id: me.user_id, date: today, period: p, subject: subject,
+        learned: learned, understanding: understanding, created_at: now, updated_at: now
+      });
+      return { saved: true, isNew: true, record: { learned: learned, understanding: understanding } };
+    }
+    var revs = [];
+    ['learned', 'understanding'].forEach(function (f) {
+      var nv = f === 'learned' ? learned : understanding;
+      if (old[f] !== nv) revs.push({
+        revision_id: newId_(), target_type: 'period', target_id: old.record_id, field: f,
+        old_value: old[f], new_value: nv, edited_by: me.user_id, edited_at: now
+      });
+    });
+    if (revs.length) {
+      updateRow_('period_records', old._row, { learned: learned, understanding: understanding, updated_at: now });
+      appendRows_('record_revisions', revs);
+    }
+    return { saved: true, isNew: false, changed: revs.length, record: { learned: learned, understanding: understanding } };
+  });
+}
+
+/** 한 학생의 하루 교시 기록 → { 교시번호: {learned, understanding, subject} } */
+function periodRecordsOf_(studentId, date) {
+  var out = {};
+  readAll_('period_records').forEach(function (r) {
+    if (r.student_id === studentId && r.date === date) {
+      out[r.period] = { learned: r.learned, understanding: r.understanding, subject: r.subject };
+    }
+  });
+  return out;
 }
 
 /** [교사] 기본 시간표(월~금 × 1~6교시)와 앞으로 바뀌는 날짜 목록 */
@@ -642,6 +706,11 @@ function newSalt_() {
   return Utilities.getUuid().replace(/-/g, '');
 }
 
+/** 기록 번호 (짧은 무작위 글자) */
+function newId_() {
+  return Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+}
+
 /** 새 비밀번호 규칙: 학생 4자 이상, 교사 8자 이상, 1234·지금 비밀번호와 달라야 함 */
 function checkNewPassword_(me, newPassword) {
   newPassword = String(newPassword || '');
@@ -739,6 +808,11 @@ function cleanSubject_(v) {
 
 function now_() {
   return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+}
+
+/** 시트가 수식으로 읽지 않게: 맨 앞 "="를 전각 "＝"로 바꾼다 */
+function safeText_(v) {
+  return String(v).replace(/^=/, '＝');
 }
 
 function clean_(v) {

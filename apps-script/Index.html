@@ -136,6 +136,41 @@
     .tag.on { background: #e6f6e9; color: #1d6b2c; }
     .placeholder { color: #999; text-align: center; padding: 28px 8px; }
     .hidden { display: none !important; }
+    /* 교시 기록 */
+    .period .subj { flex: 1; min-width: 0; }
+    .period .subj small {
+      display: block; font-size: 14px; font-weight: 400; color: #777;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;
+    }
+    .period .state { flex: 0 0 auto; font-size: 26px; line-height: 1; }
+    .period .state.todo { font-size: 14px; color: #b06a00; font-weight: 700; background: #fff1d6; padding: 6px 10px; border-radius: 10px; }
+    .period.done { border-color: #cfe9d4; background: #f7fcf8; }
+    .progress { font-size: 15px; color: #777; font-weight: 600; margin: -4px 0 12px; }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(40, 30, 10, 0.45); z-index: 10;
+      display: flex; align-items: flex-end; justify-content: center;
+    }
+    .modal {
+      background: #fff; width: 100%; max-width: 480px; border-radius: 24px 24px 0 0;
+      padding: 22px 20px 28px; max-height: 92vh; overflow-y: auto;
+    }
+    @media (min-width: 560px) {
+      .modal-bg { align-items: center; }
+      .modal { border-radius: 24px; }
+    }
+    .modal h2 { display: flex; align-items: center; gap: 10px; }
+    .modal h2 .no { background: #f0a030; color: #fff; border-radius: 10px; padding: 4px 10px; font-size: 15px; }
+    .count { text-align: right; font-size: 13px; color: #999; margin-top: 4px; }
+    .emojis { display: flex; gap: 8px; }
+    .emojis button {
+      flex: 1; background: #fffdf9; border: 2px solid #efe6d6; color: #2b2b2b;
+      padding: 12px 4px; font-size: 14px; font-weight: 600; border-radius: 16px;
+    }
+    .emojis button .e { display: block; font-size: 36px; line-height: 1.2; margin-bottom: 4px; }
+    .emojis button.on { border-color: #f0a030; background: #fff4dc; }
+    .modal .actions { display: flex; gap: 8px; margin-top: 20px; }
+    .modal .actions button { flex: 1; }
+    #busy { z-index: 20; }
     #busy {
       position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
       background: #333; color: #fff; padding: 10px 18px; border-radius: 20px; font-size: 15px;
@@ -251,9 +286,10 @@
     </div>
     <div class="card">
       <h2>📅 오늘의 시간표</h2>
+      <p id="home-progress" class="progress hidden"></p>
       <p id="home-override" class="tag hidden" style="display:inline-block;margin:0 0 12px">🔔 오늘은 시간표가 바뀌었어요</p>
       <div id="home-periods"></div>
-      <p class="hint center" style="margin-top:12px">교시를 누르면 기록할 수 있어요 (다음 단계에서 만들어요)</p>
+      <p class="hint center" style="margin-top:12px">교시를 누르면 배운 것과 이해도를 기록할 수 있어요</p>
     </div>
   </section>
 
@@ -358,6 +394,27 @@
     </div>
     </div>
   </section>
+
+  <!-- 교시 기록 팝업 -->
+  <div id="rec-bg" class="modal-bg hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rec-title">
+      <h2 id="rec-title"><span class="no" id="rec-no"></span><span id="rec-subject"></span></h2>
+      <label for="rec-learned">✏️ 배운 것 한 줄</label>
+      <input id="rec-learned" maxlength="100" autocomplete="off" placeholder="예: 분모가 같은 분수의 덧셈 방법을 알았다">
+      <div class="count"><span id="rec-count">0</span> / 100</div>
+      <label>이해도</label>
+      <div class="emojis" id="rec-emojis">
+        <button type="button" data-u="😀"><span class="e">😀</span>이해했어요</button>
+        <button type="button" data-u="😐"><span class="e">😐</span>조금 헷갈려요</button>
+        <button type="button" data-u="😵"><span class="e">😵</span>어려웠어요</button>
+      </div>
+      <div id="rec-msg" class="msg"></div>
+      <div class="actions">
+        <button type="button" class="light" id="rec-cancel">닫기</button>
+        <button type="button" id="rec-save">저장하기</button>
+      </div>
+    </div>
+  </div>
 
   <div id="busy" class="hidden">잠시만요…</div>
 
@@ -746,22 +803,88 @@
         });
 
         // 시간표
-        var pb = $('home-periods');
-        pb.innerHTML = '';
         $('home-override').classList.toggle('hidden', !h.isOverride);
-        var any = false;
-        h.periods.forEach(function (p) {
-          if (!p.subject) return;
-          any = true;
-          var b = document.createElement('button');
-          b.className = 'period';
-          b.disabled = true; // 4단계에서 기록 팝업 연결
-          b.innerHTML = '<span class="no">' + p.period + '교시</span><span>' + esc(p.subject) + '</span>';
-          pb.appendChild(b);
-        });
-        if (!any) pb.innerHTML = '<p class="placeholder">오늘은 수업이 없어요 🎈</p>';
+        home.periods = h.periods.filter(function (p) { return p.subject; });
+        home.records = h.records || {};
+        renderPeriods();
       });
     }
+
+    /* ---------- 학생: 교시 기록 ---------- */
+    var home = { periods: [], records: {} };
+    var rec = { period: 0, understanding: '' };
+
+    function renderPeriods() {
+      var pb = $('home-periods');
+      pb.innerHTML = '';
+      var done = 0;
+      home.periods.forEach(function (p) {
+        var r = home.records[p.period];
+        if (r) done++;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'period' + (r ? ' done' : '');
+        b.innerHTML = '<span class="no">' + p.period + '교시</span>' +
+          '<span class="subj">' + esc(p.subject) + (r ? '<small>' + esc(r.learned) + '</small>' : '') + '</span>' +
+          (r ? '<span class="state">' + esc(r.understanding) + '</span>' : '<span class="state todo">기록하기</span>');
+        b.addEventListener('click', function () { openRecord(p); });
+        pb.appendChild(b);
+      });
+      if (!home.periods.length) pb.innerHTML = '<p class="placeholder">오늘은 수업이 없어요 🎈</p>';
+      var pg = $('home-progress');
+      pg.classList.toggle('hidden', !home.periods.length);
+      pg.textContent = done === home.periods.length
+        ? '🎉 오늘 교시 기록을 모두 했어요! (' + done + '/' + done + ')'
+        : '오늘 기록 ' + done + ' / ' + home.periods.length;
+    }
+
+    function openRecord(p) {
+      var r = home.records[p.period] || { learned: '', understanding: '' };
+      rec.period = p.period;
+      rec.understanding = r.understanding;
+      $('rec-no').textContent = p.period + '교시';
+      $('rec-subject').textContent = p.subject;
+      $('rec-learned').value = r.learned;
+      $('rec-count').textContent = r.learned.length;
+      paintEmojis();
+      setMsg($('rec-msg'));
+      $('rec-bg').classList.remove('hidden');
+      if (!r.learned) setTimeout(function () { $('rec-learned').focus(); }, 50);
+    }
+
+    function closeRecord() { $('rec-bg').classList.add('hidden'); }
+
+    function paintEmojis() {
+      document.querySelectorAll('#rec-emojis button').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.u === rec.understanding);
+      });
+    }
+
+    document.querySelectorAll('#rec-emojis button').forEach(function (b) {
+      b.addEventListener('click', function () { rec.understanding = b.dataset.u; paintEmojis(); setMsg($('rec-msg')); });
+    });
+    $('rec-learned').addEventListener('input', function () {
+      $('rec-count').textContent = this.value.length;
+      setMsg($('rec-msg'));
+    });
+    $('rec-learned').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('rec-save').click(); }
+    });
+    $('rec-cancel').addEventListener('click', closeRecord);
+    $('rec-bg').addEventListener('click', function (e) { if (e.target === this) closeRecord(); });
+
+    $('rec-save').addEventListener('click', function () {
+      var learned = $('rec-learned').value.trim();
+      if (!learned) return setMsg($('rec-msg'), 'err', '배운 것을 한 줄 적어 주세요.');
+      if (!rec.understanding) return setMsg($('rec-msg'), 'err', '이해도 이모지를 골라 주세요.');
+      var period = rec.period;
+      call('savePeriodRecord', [state.token, period, learned, rec.understanding], function (r) {
+        home.records[period] = r.record;
+        renderPeriods();
+        setMsg($('rec-msg'), 'ok', '저장했어요 ✅');
+        setTimeout(closeRecord, 700);
+      }, function (m) { setMsg($('rec-msg'), 'err', m); });
+    });
 
     /* ---------- 선생님: 탭 ---------- */
     var TAB_KEY = 'hk_teacher_tab';
