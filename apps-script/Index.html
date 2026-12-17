@@ -77,8 +77,8 @@
     #grid-summary, #tt-summary { color: #b06a00; font-weight: 700; }
 
     /* 선생님 탭 */
-    .ttabs { margin-bottom: 16px; }
-    .ttabs button { font-size: 16px; padding: 12px 8px; }
+    .ttabs { margin-bottom: 16px; flex-wrap: wrap; }
+    .ttabs button { font-size: 16px; padding: 12px 8px; min-width: 110px; }
     table.grid.tt { min-width: 520px; }
     table.grid.tt td input { text-align: center; }
     table.grid.day { min-width: 0; }
@@ -202,6 +202,31 @@
     .hist-item .what { font-size: 15px; white-space: pre-wrap; }
     .hist-item .what.emo { font-size: 24px; }
     .hist-item .old { color: #999; text-decoration: line-through; }
+    /* 선생님: 기록 보기 */
+    table.cls { min-width: 640px; }
+    table.cls td, table.cls th { text-align: center; padding: 6px 4px; height: 42px; }
+    table.cls td.nm { text-align: left; padding-left: 10px; white-space: nowrap; }
+    table.cls td.nm small { color: #999; font-weight: 400; margin-left: 4px; }
+    table.cls td.e { font-size: 20px; }
+    table.cls td.none { color: #ccc; }
+    table.cls tr { cursor: pointer; }
+    table.cls tbody tr:hover td { background: #fffbea; }
+    table.cls tr.absent td { background: #f6f3ee; color: #999; }
+    .att { font-size: 12px; font-weight: 700; border-radius: 8px; padding: 3px 6px; background: #eef3fb; color: #2d4a7a; white-space: nowrap; }
+    .att.no { background: #f1ece4; color: #7a6a55; }
+    .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+    .summary span { background: #f6f3ee; border-radius: 10px; padding: 6px 10px; font-size: 14px; font-weight: 600; color: #5b4a33; }
+    .modal.wide { max-width: 640px; }
+    .sd-sec { border-top: 1px solid #f0e9dc; padding-top: 12px; margin-top: 14px; }
+    .sd-sec h3 { font-size: 16px; margin: 0 0 8px; }
+    .sd-line { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
+    .sd-line .no { flex: 0 0 auto; background: #f0a030; color: #fff; border-radius: 8px; padding: 2px 8px; font-size: 13px; font-weight: 700; }
+    .sd-line .tx { flex: 1; white-space: pre-wrap; }
+    .sd-line .em { font-size: 22px; line-height: 1; }
+    .sd-empty { color: #aaa; }
+    .note-item { background: #f7f5ff; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; white-space: pre-wrap; }
+    .note-item .when { font-size: 12px; color: #6a5aa0; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+    .att-banner { background: #eef3fb; color: #2d4a7a; border-radius: 14px; padding: 12px 16px; margin-bottom: 16px; font-weight: 600; }
     #busy { z-index: 20; }
     #busy {
       position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
@@ -317,6 +342,7 @@
       <input type="date" id="d-pick" aria-label="기록할 날짜">
       <button type="button" class="light small" id="d-next">다음날 ▶</button>
     </div>
+    <div class="att-banner hidden" id="home-att"></div>
     <div class="pastnote hidden" id="d-pastnote">
       <span id="d-pasttext"></span>
       <button type="button" class="small" id="d-today">오늘로</button>
@@ -372,14 +398,35 @@
     </div>
 
     <div class="tabs ttabs">
-      <button type="button" data-tab="tp-timetable" class="on">📅 시간표</button>
+      <button type="button" data-tab="tp-records" class="on">📖 기록 보기</button>
+      <button type="button" data-tab="tp-timetable">📅 시간표</button>
       <button type="button" data-tab="tp-notices">📢 알림</button>
       <button type="button" data-tab="tp-prompts">🌅 아침·성찰</button>
       <button type="button" data-tab="tp-roster">📋 학생 명단</button>
     </div>
 
+    <!-- 기록 보기 -->
+    <div id="tp-records" class="tpanel">
+      <div class="card">
+        <div class="datebar" style="margin-bottom:8px">
+          <button type="button" class="light small" id="cr-prev">◀ 전날</button>
+          <input type="date" id="cr-date" aria-label="볼 날짜">
+          <button type="button" class="light small" id="cr-next">다음날 ▶</button>
+        </div>
+        <h2 id="cr-title" style="margin-top:12px"></h2>
+        <div class="summary" id="cr-summary"></div>
+        <div class="grid-wrap">
+          <table class="grid cls">
+            <thead id="cr-head"></thead>
+            <tbody id="cr-body"></tbody>
+          </table>
+        </div>
+        <p class="hint">학생 줄을 누르면 그날 글, 출결, 관찰 메모를 볼 수 있어요. · 표시는 아직 안 쓴 칸이에요.</p>
+      </div>
+    </div>
+
     <!-- 시간표 -->
-    <div id="tp-timetable" class="tpanel">
+    <div id="tp-timetable" class="tpanel hidden">
       <div class="card">
         <h2>기본 시간표 <span class="hint">한 학기 동안 요일마다 똑같이 쓰여요</span></h2>
         <p class="hint">
@@ -529,6 +576,45 @@
     </div>
   </div>
 
+  <!-- 선생님: 학생 하루 자세히 -->
+  <div id="sd-bg" class="modal-bg hidden">
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="sd-title">
+      <div class="row" style="justify-content:space-between">
+        <button type="button" class="light small" id="sd-prev">◀ 앞 번호</button>
+        <button type="button" class="light small" id="sd-next">뒤 번호 ▶</button>
+      </div>
+      <h2 id="sd-title" style="margin-top:12px"></h2>
+      <p class="hint" id="sd-sub" style="margin-top:-6px"></p>
+
+      <div class="sd-sec">
+        <h3>📋 출결</h3>
+        <div class="row">
+          <select id="sd-att">
+            <option value="">출석</option><option>결석</option><option>조퇴</option><option>지각</option><option>교외체험학습</option>
+          </select>
+          <input id="sd-att-memo" maxlength="100" placeholder="메모 (선택, 선생님만 봐요)">
+          <button type="button" class="small" id="sd-att-save">저장</button>
+        </div>
+        <div class="msg" id="sd-att-msg"></div>
+      </div>
+
+      <div class="sd-sec" id="sd-records"></div>
+
+      <div class="sd-sec">
+        <h3>📝 관찰 메모 <span class="hint">선생님만 봐요</span></h3>
+        <textarea id="sd-note" rows="2" maxlength="1000" placeholder="이 날 관찰한 것을 적어요"></textarea>
+        <div class="row" style="margin-top:8px">
+          <button type="button" class="small" id="sd-note-save">메모 저장</button>
+          <button type="button" class="light small hidden" id="sd-note-cancel">고치기 취소</button>
+        </div>
+        <div class="msg" id="sd-note-msg"></div>
+        <div id="sd-notes" style="margin-top:12px"></div>
+      </div>
+
+      <div class="actions"><button type="button" class="light" id="sd-close">닫기</button></div>
+    </div>
+  </div>
+
   <!-- 변경 이력 팝업 -->
   <div id="hist-bg" class="modal-bg hidden">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="hist-title">
@@ -648,9 +734,9 @@
       var u = state.user;
       $('teacher-who').textContent = (u.className || '') + ' 선생님 · 학급 코드 ' + u.classCode;
       showScreen('s-teacher');
-      var tab = 'tp-timetable';
+      var tab = 'tp-records';
       try { tab = localStorage.getItem(TAB_KEY) || tab; } catch (e) {}
-      openTab($(tab) ? tab : 'tp-timetable');
+      openTab($(tab) ? tab : 'tp-records');
     }
 
     /* ---------- 처음 학급 설정 ---------- */
@@ -915,6 +1001,10 @@
         home.date = h.date;
         home.today = h.today;
         home.isToday = h.isToday;
+        var att = h.attendance;
+        $('home-att').classList.toggle('hidden', !att);
+        $('home-att').textContent = !att ? '' : '📋 ' + (h.isToday ? '오늘은 ' : '이날은 ') + withRo(att) + ' 처리됐어요.' +
+          (att === '결석' || att === '교외체험학습' ? ' 기록하지 않아도 괜찮아요.' : '');
         $('home-tt-title').textContent = h.isToday ? '📅 오늘의 시간표' : '📅 ' + dateText(h.date, h.weekdayName) + ' 시간표';
         $('student-date').textContent = '오늘은 ' + dateText(h.today, h.isToday ? h.weekdayName : '');
         $('d-pick').value = h.date;
@@ -957,6 +1047,12 @@
       if (!d) return;
       loadHome(d > home.today ? home.today : d);
     });
+    /** 받침에 맞춰 "으로/로" 붙이기 (예: 결석으로, 조퇴로) */
+    function withRo(word) {
+      var c = word.charCodeAt(word.length - 1) - 0xAC00;
+      var jong = c >= 0 && c < 11172 ? c % 28 : 0;
+      return word + (jong === 0 || jong === 8 ? '로' : '으로');
+    }
     function shiftDate(d, n) {
       var p = d.split('-').map(Number);
       var x = new Date(p[0], p[1] - 1, p[2] + n);
@@ -1157,6 +1253,7 @@
       try { localStorage.setItem(TAB_KEY, id); } catch (e) {}
       if (id === 'tp-timetable') loadTimetable();
       if (id === 'tp-notices') loadNotices();
+      if (id === 'tp-records') loadClassDay();
       if (id === 'tp-prompts') loadPrompts();
       if (id === 'tp-roster') loadStudents();
     }
@@ -1472,6 +1569,173 @@
         box.appendChild(b);
       });
     }
+
+    /* ---------- 선생님: 기록 보기 ---------- */
+    var cls = { date: '', today: '', students: [], periods: [] };
+    var NO_RECORD = { '결석': true, '교외체험학습': true };
+
+    function loadClassDay(date) {
+      call('getClassDay', [state.token, date || cls.date || ''], function (c) {
+        cls = c;
+        $('cr-date').value = c.date;
+        $('cr-date').max = c.today;
+        $('cr-next').disabled = c.date >= c.today;
+        $('cr-title').textContent = '📖 ' + dateText(c.date, c.weekdayName) + (c.date === c.today ? ' (오늘)' : '') + ' 기록';
+        var ps = c.periods.filter(function (p) { return p.subject; });
+        $('cr-head').innerHTML = '<tr><th>번호</th><th>이름</th><th>출결</th><th>기분</th>' +
+          ps.map(function (p) { return '<th>' + p.period + '<br><small>' + esc(p.subject) + '</small></th>'; }).join('') +
+          '<th>성찰</th></tr>';
+        var body = $('cr-body');
+        body.innerHTML = '';
+        var nMorning = 0, nRef = 0, nHard = 0, nAtt = 0;
+        c.students.forEach(function (st) {
+          var tr = document.createElement('tr');
+          if (NO_RECORD[st.attendance]) tr.className = 'absent';
+          if (st.mood) nMorning++;
+          if (st.hasReflection) nRef++;
+          if (st.attendance) nAtt++;
+          var hard = false;
+          var cells = ps.map(function (p) {
+            var u = st.periods[p.period];
+            if (u === '😵') hard = true;
+            return u ? '<td class="e">' + esc(u) + '</td>' : '<td class="none">·</td>';
+          }).join('');
+          if (hard) nHard++;
+          tr.innerHTML = '<td>' + st.number + '</td>' +
+            '<td class="nm">' + esc(st.realName || '(이름 없음)') + (st.nickname && st.nickname !== st.realName ? '<small>' + esc(st.nickname) + '</small>' : '') + '</td>' +
+            '<td>' + (st.attendance ? '<span class="att' + (NO_RECORD[st.attendance] ? ' no' : '') + '">' + esc(st.attendance) + '</span>' : '') + '</td>' +
+            (st.mood ? '<td class="e">' + esc(st.mood) + '</td>' : '<td class="none">·</td>') + cells +
+            '<td>' + (st.hasReflection ? '✅' : '<span class="none">·</span>') + '</td>';
+          tr.addEventListener('click', function () { openStudentDay(st.number); });
+          body.appendChild(tr);
+        });
+        if (!c.students.length) body.innerHTML = '<tr><td colspan="9" class="placeholder">학생 명단을 먼저 넣어 주세요.</td></tr>';
+        var total = c.students.length;
+        $('cr-summary').innerHTML = total ? ('<span>🌅 아침 ' + nMorning + '/' + total + '</span>' +
+          '<span>🌙 성찰 ' + nRef + '/' + total + '</span>' +
+          '<span>😵 어려웠던 학생 ' + nHard + '명</span>' +
+          (nAtt ? '<span>📋 출결 처리 ' + nAtt + '명</span>' : '')) : '';
+      });
+    }
+    $('cr-prev').addEventListener('click', function () { loadClassDay(shiftDate(cls.date, -1)); });
+    $('cr-next').addEventListener('click', function () {
+      var d = shiftDate(cls.date, 1);
+      loadClassDay(d > cls.today ? cls.today : d);
+    });
+    $('cr-date').addEventListener('change', function () {
+      if (this.value) loadClassDay(this.value > cls.today ? cls.today : this.value);
+    });
+
+    /* 학생 하루 자세히 */
+    var sd = { number: 0, editNote: '' };
+    function openStudentDay(number) {
+      call('getStudentDay', [state.token, number, cls.date], function (r) {
+        sd.number = r.student.number;
+        sd.date = r.date;
+        sd.editNote = '';
+        var st = r.student;
+        $('sd-title').textContent = st.number + '번 ' + (st.realName || '') + (st.nickname && st.nickname !== st.realName ? ' (' + st.nickname + ')' : '');
+        $('sd-sub').textContent = dateText(r.date, r.weekdayName);
+        var nums = cls.students.map(function (s) { return s.number; });
+        var i = nums.indexOf(sd.number);
+        $('sd-prev').disabled = i <= 0;
+        $('sd-next').disabled = i < 0 || i >= nums.length - 1;
+        $('sd-att').value = r.attendance.status;
+        $('sd-att-memo').value = r.attendance.memo;
+        setMsg($('sd-att-msg'));
+        setMsg($('sd-note-msg'));
+        $('sd-note').value = '';
+        $('sd-note-cancel').classList.add('hidden');
+        $('sd-note-save').textContent = '메모 저장';
+        renderStudentRecords(r);
+        renderNotes(r.notes);
+        $('sd-bg').classList.remove('hidden');
+      });
+    }
+    function histLink(type, period, title, count) {
+      return count ? ' <button type="button" class="histbtn" data-ht="' + type + '" data-hp="' + period + '" data-hn="' + esc(title) + '">🕘 이력 ' + count + '</button>' : '';
+    }
+    function renderStudentRecords(r) {
+      var m = r.morning.record, rf = r.reflection;
+      var h = '<h3>🌅 하루를 시작하며 <span class="hint">아침활동: ' + esc(r.morning.activity || '-') + '</span></h3>';
+      h += m ? '<div class="sd-line"><span class="em">' + esc(m.mood) + '</span><span class="tx">' + (m.goal ? esc(m.goal) : '<span class="sd-empty">(글 없음)</span>') + '</span>' + histLink('morning', 0, '하루를 시작하며', m.revCount) + '</div>'
+        : '<p class="sd-empty">아직 안 썼어요.</p>';
+      h += '<h3 style="margin-top:14px">📅 교시 기록</h3>';
+      if (!r.periods.length) h += '<p class="sd-empty">이날은 수업이 없어요.</p>';
+      r.periods.forEach(function (p) {
+        var rec = p.record;
+        h += '<div class="sd-line"><span class="no">' + p.period + '교시</span><span class="tx"><b>' + esc(p.subject) + '</b> ' +
+          (rec ? esc(rec.learned) : '<span class="sd-empty">아직 안 썼어요</span>') + '</span>' +
+          (rec ? '<span class="em">' + esc(rec.understanding) + '</span>' + histLink('period', p.period, p.period + '교시', rec.revCount) : '') + '</div>';
+      });
+      h += '<h3 style="margin-top:14px">🌙 하루를 마치며</h3>';
+      h += rf ? '<div class="sd-line"><span class="tx">' + esc(rf.content) + '</span>' + histLink('reflection', 0, '하루를 마치며', rf.revCount) + '</div>'
+        : '<p class="sd-empty">아직 안 썼어요.</p>';
+      var box = $('sd-records');
+      box.innerHTML = h;
+      box.querySelectorAll('[data-ht]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          openHistory(b.dataset.ht, sd.date, Number(b.dataset.hp), b.dataset.hn, sd.number);
+        });
+      });
+    }
+    function renderNotes(notes) {
+      var box = $('sd-notes');
+      box.innerHTML = notes.length ? '' : '<p class="hint">아직 메모가 없어요.</p>';
+      notes.forEach(function (n) {
+        var div = document.createElement('div');
+        div.className = 'note-item';
+        div.innerHTML = '<div class="when"><span>' + dateText(n.date) + '</span><span>' +
+          '<button type="button" class="histbtn" data-act="edit">고치기</button> ' +
+          '<button type="button" class="histbtn" data-act="del">지우기</button></span></div>' + esc(n.content);
+        div.querySelector('[data-act=edit]').addEventListener('click', function () {
+          sd.editNote = n.id;
+          $('sd-note').value = n.content;
+          $('sd-note-save').textContent = '고친 메모 저장';
+          $('sd-note-cancel').classList.remove('hidden');
+          $('sd-note').focus();
+        });
+        div.querySelector('[data-act=del]').addEventListener('click', function () {
+          if (!confirm('이 메모를 지울까요?\n\n' + n.content)) return;
+          call('deleteTeacherNote', [state.token, sd.number, n.id], function (r) { renderNotes(r.notes); });
+        });
+        box.appendChild(div);
+      });
+    }
+    $('sd-note-cancel').addEventListener('click', function () {
+      sd.editNote = '';
+      $('sd-note').value = '';
+      $('sd-note-save').textContent = '메모 저장';
+      this.classList.add('hidden');
+    });
+    $('sd-note-save').addEventListener('click', function () {
+      if (!$('sd-note').value.trim()) return setMsg($('sd-note-msg'), 'err', '메모 내용을 적어 주세요.');
+      call('saveTeacherNote', [state.token, sd.number, sd.date, $('sd-note').value, sd.editNote], function (r) {
+        renderNotes(r.notes);
+        $('sd-note').value = '';
+        sd.editNote = '';
+        $('sd-note-save').textContent = '메모 저장';
+        $('sd-note-cancel').classList.add('hidden');
+        setMsg($('sd-note-msg'), 'ok', '메모를 저장했어요.');
+      }, function (m) { setMsg($('sd-note-msg'), 'err', m); });
+    });
+    $('sd-att-save').addEventListener('click', function () {
+      call('setAttendance', [state.token, sd.number, sd.date, $('sd-att').value, $('sd-att-memo').value], function (r) {
+        setMsg($('sd-att-msg'), 'ok', r.status ? withRo(r.status) + ' 저장했어요.' : '출석으로 되돌렸어요.');
+        cls.students.forEach(function (s) { if (s.number === sd.number) s.attendance = r.status; });
+        if (!r.status) $('sd-att-memo').value = '';
+      }, function (m) { setMsg($('sd-att-msg'), 'err', m); });
+    });
+    function moveStudent(step) {
+      var nums = cls.students.map(function (s) { return s.number; });
+      var i = nums.indexOf(sd.number) + step;
+      if (i >= 0 && i < nums.length) openStudentDay(nums[i]);
+    }
+    $('sd-prev').addEventListener('click', function () { moveStudent(-1); });
+    $('sd-next').addEventListener('click', function () { moveStudent(1); });
+    function closeStudentDay() { $('sd-bg').classList.add('hidden'); loadClassDay(); }
+    $('sd-close').addEventListener('click', closeStudentDay);
+    $('sd-bg').addEventListener('click', function (e) { if (e.target === this) closeStudentDay(); });
 
     /* ---------- 시작 ---------- */
     call('getAppState', [], function (s) {

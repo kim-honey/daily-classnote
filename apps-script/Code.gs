@@ -408,6 +408,7 @@ function getHome(token, date) {
     isOverride: day.isOverride,
     notices: notices,
     records: records,
+    attendance: isStudent ? attendanceOf_(me.user_id, d).status : '',
     morning: {
       // 지난 날은 저장할 때 남긴 그날 활동을 우선 보여 준다
       activity: morning && morning.activity ? morning.activity : promptFor_(me.class_code, 'activity', d),
@@ -640,6 +641,146 @@ function periodRecordsOf_(studentId, date, revs) {
     }
   });
   return out;
+}
+
+/* ===================== 7단계: 선생님 기능 ===================== */
+
+/** 출결 종류. NO_RECORD = 기록을 요구하지 않는 날 (PRD D-3) */
+var ATTENDANCE = ['결석', '조퇴', '지각', '교외체험학습'];
+var ATTENDANCE_NO_RECORD = ['결석', '교외체험학습'];
+var NOTE_MAX = 1000;
+
+function attendanceOf_(studentId, date) {
+  var r = readAll_('attendance').filter(function (a) { return a.student_id === studentId && a.date === date; })[0];
+  return r ? { status: r.status, memo: r.memo } : { status: '', memo: '' };
+}
+
+/** 우리 반 학생 찾기 (번호로) */
+function classStudent_(teacher, number) {
+  var n = toNumber_(number);
+  var u = findUser_(function (x) {
+    return x.role === 'student' && x.class_code === teacher.class_code && Number(x.number) === n;
+  });
+  if (!u) throw new Error('학생을 찾을 수 없어요.');
+  return u;
+}
+
+/** [교사] 날짜별 반 전체 기록 한눈에 보기 */
+function getClassDay(token, date) {
+  var teacher = requireUser_(token, 'teacher');
+  var d = recordDate_(date, today_());
+  var students = readAll_('users')
+    .filter(function (u) { return u.role === 'student' && u.class_code === teacher.class_code; })
+    .sort(function (a, b) { return Number(a.number) - Number(b.number); });
+  var byId = {};
+  students.forEach(function (u) {
+    byId[u.user_id] = {
+      number: Number(u.number), realName: u.real_name, nickname: u.nickname,
+      firstLogin: u.must_change_password === 'Y',
+      attendance: '', mood: '', hasGoal: false, periods: {}, hasReflection: false
+    };
+  });
+  readAll_('attendance').forEach(function (a) { if (a.date === d && byId[a.student_id]) byId[a.student_id].attendance = a.status; });
+  readAll_('morning_records').forEach(function (r) {
+    if (r.date === d && byId[r.student_id]) { byId[r.student_id].mood = r.mood; byId[r.student_id].hasGoal = !!r.goal; }
+  });
+  readAll_('period_records').forEach(function (r) {
+    if (r.date === d && byId[r.student_id]) byId[r.student_id].periods[r.period] = r.understanding;
+  });
+  readAll_('reflections').forEach(function (r) {
+    if (r.date === d && byId[r.student_id]) byId[r.student_id].hasReflection = true;
+  });
+  var day = dayTimetable_(teacher.class_code, d);
+  return {
+    date: d, today: today_(), weekdayName: WEEKDAY_NAMES[weekdayOf_(d)],
+    periods: day.periods,
+    students: students.map(function (u) { return byId[u.user_id]; })
+  };
+}
+
+/** [교사] 한 학생의 하루 기록 자세히 + 관찰 메모 */
+function getStudentDay(token, number, date) {
+  var teacher = requireUser_(token, 'teacher');
+  var d = recordDate_(date, today_());
+  var st = classStudent_(teacher, number);
+  var revs = revisionCounts_(st.user_id);
+  var records = periodRecordsOf_(st.user_id, d, revs);
+  var day = dayTimetable_(teacher.class_code, d);
+  var periods = day.periods.map(function (p) {
+    var r = records[p.period] || null;
+    return { period: p.period, subject: p.subject || (r ? r.subject : ''), record: r };
+  }).filter(function (p) { return p.subject; });
+  var morning = morningOf_(st.user_id, d, revs);
+  return {
+    date: d, weekdayName: WEEKDAY_NAMES[weekdayOf_(d)],
+    student: { number: Number(st.number), realName: st.real_name, nickname: st.nickname },
+    attendance: attendanceOf_(st.user_id, d),
+    morning: { activity: morning && morning.activity ? morning.activity : promptFor_(teacher.class_code, 'activity', d), record: morning },
+    periods: periods,
+    reflection: reflectionOf_(st.user_id, d, revs),
+    notes: notesOf_(teacher, st)
+  };
+}
+
+/** [교사] 출결 처리. status 빈칸 = 출석(처리 지움) */
+function setAttendance(token, number, date, status, memo) {
+  var teacher = requireUser_(token, 'teacher');
+  var d = checkDate_(date);
+  var st = classStudent_(teacher, number);
+  status = clean_(status);
+  if (status && ATTENDANCE.indexOf(status) < 0) throw new Error('출결 상태를 다시 골라 주세요.');
+  memo = safeText_(clean_(memo));
+  if (memo.length > 100) throw new Error('출결 메모는 100자까지 쓸 수 있어요.');
+  return withLock_(function () {
+    rewriteRows_('attendance', function (a) { return a.student_id === st.user_id && a.date === d; },
+      status ? [{ student_id: st.user_id, date: d, status: status, memo: memo, updated_at: now_() }] : []);
+    return { status: status, memo: status ? memo : '' };
+  });
+}
+
+/** [교사] 관찰 메모 쓰기·고치기 (noteId가 있으면 고침). 교사만 볼 수 있다 */
+function saveTeacherNote(token, number, date, content, noteId) {
+  var teacher = requireUser_(token, 'teacher');
+  var st = classStudent_(teacher, number);
+  var d = checkDate_(date);
+  content = safeText_(clean_(content).replace(/\r/g, ''));
+  if (!content) throw new Error('메모 내용을 적어 주세요.');
+  if (content.length > NOTE_MAX) throw new Error('메모는 ' + NOTE_MAX + '자까지 쓸 수 있어요.');
+  return withLock_(function () {
+    var now = now_();
+    if (noteId) {
+      var old = readAll_('teacher_notes').filter(function (n) {
+        return n.note_id === String(noteId) && n.teacher_id === teacher.user_id && n.student_id === st.user_id;
+      })[0];
+      if (!old) throw new Error('메모를 찾을 수 없어요.');
+      updateRow_('teacher_notes', old._row, { content: content, updated_at: now });
+    } else {
+      appendRow_('teacher_notes', {
+        note_id: newId_(), teacher_id: teacher.user_id, student_id: st.user_id,
+        date: d, content: content, created_at: now, updated_at: now
+      });
+    }
+    return { notes: notesOf_(teacher, st) };
+  });
+}
+
+/** [교사] 관찰 메모 지우기 */
+function deleteTeacherNote(token, number, noteId) {
+  var teacher = requireUser_(token, 'teacher');
+  var st = classStudent_(teacher, number);
+  return withLock_(function () {
+    rewriteRows_('teacher_notes', function (n) {
+      return n.note_id === String(noteId) && n.teacher_id === teacher.user_id && n.student_id === st.user_id;
+    }, []);
+    return { notes: notesOf_(teacher, st) };
+  });
+}
+
+function notesOf_(teacher, st) {
+  return readAll_('teacher_notes')
+    .filter(function (n) { return n.teacher_id === teacher.user_id && n.student_id === st.user_id; })
+    .sort(function (a, b) { return (b.date + b.created_at).localeCompare(a.date + a.created_at); })
+    .map(function (n) { return { id: n.note_id, date: n.date, content: n.content }; });
 }
 
 /* ===================== 6단계: 지난 기록과 변경 이력 ===================== */
