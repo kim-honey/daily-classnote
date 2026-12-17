@@ -11,6 +11,8 @@
       background: #fff8ec;
       color: #2b2b2b;
       font-size: 17px;
+      word-break: keep-all;     /* 한국어는 낱말 단위로 줄바꿈 */
+      overflow-wrap: anywhere;
     }
     .wrap { max-width: 480px; margin: 0 auto; padding: 24px 16px 48px; }
     .wrap.wide { max-width: 760px; }
@@ -170,6 +172,23 @@
     .emojis button.on { border-color: #f0a030; background: #fff4dc; }
     .modal .actions { display: flex; gap: 8px; margin-top: 20px; }
     .modal .actions button { flex: 1; }
+    /* 아침 · 하루 끝 */
+    .card h2 .saved { float: right; font-size: 13px; font-weight: 700; color: #1d6b2c; background: #e6f6e9; padding: 4px 10px; border-radius: 10px; }
+    .activity { background: #fff4dc; border-radius: 12px; padding: 10px 14px; font-size: 16px; margin-bottom: 4px; }
+    .activity b { color: #b06a00; }
+    .prompt-line { color: #8a6a3a; font-size: 15px; margin: -2px 0 8px; }
+    .moods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .moods button {
+      background: #fffdf9; border: 2px solid #efe6d6; color: #2b2b2b;
+      padding: 8px 2px; font-size: 12px; font-weight: 600; border-radius: 14px;
+    }
+    .moods button .e { display: block; font-size: 28px; line-height: 1.25; }
+    .moods button.on { border-color: #f0a030; background: #fff4dc; }
+    .req { color: #d9831a; }
+    select {
+      font-size: 17px; padding: 11px 12px; border: 2px solid #e5ddd0; border-radius: 12px;
+      background: #fffdf9; font-family: inherit;
+    }
     #busy { z-index: 20; }
     #busy {
       position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
@@ -284,12 +303,40 @@
       <h2>📢 학급 알림</h2>
       <div id="home-notices"></div>
     </div>
+    <div class="card" id="morning-card">
+      <h2>🌅 하루를 시작하며 <span class="saved hidden" id="m-saved">저장됨 ✅</span></h2>
+      <p class="activity">오늘의 아침활동: <b id="m-activity"></b></p>
+      <label>오늘 기분 <span class="req">*</span></label>
+      <div class="moods" id="m-moods">
+        <button type="button" data-m="😄"><span class="e">😄</span>신나요</button>
+        <button type="button" data-m="🙂"><span class="e">🙂</span>좋아요</button>
+        <button type="button" data-m="😐"><span class="e">😐</span>그저 그래요</button>
+        <button type="button" data-m="😢"><span class="e">😢</span>슬퍼요</button>
+        <button type="button" data-m="😠"><span class="e">😠</span>화나요</button>
+        <button type="button" data-m="😴"><span class="e">😴</span>피곤해요</button>
+        <button type="button" data-m="😟"><span class="e">😟</span>걱정돼요</button>
+      </div>
+      <label for="m-text">하루를 시작하며 <span class="hint">(쓰고 싶으면)</span></label>
+      <p class="prompt-line" id="m-prompt"></p>
+      <textarea id="m-text" rows="2" maxlength="200"></textarea>
+      <div class="count"><span id="m-count">0</span> / 200</div>
+      <button type="button" class="full" id="m-save" style="margin-top:10px">저장하기</button>
+      <div class="msg" id="m-msg"></div>
+    </div>
     <div class="card">
       <h2>📅 오늘의 시간표</h2>
       <p id="home-progress" class="progress hidden"></p>
       <p id="home-override" class="tag hidden" style="display:inline-block;margin:0 0 12px">🔔 오늘은 시간표가 바뀌었어요</p>
       <div id="home-periods"></div>
       <p class="hint center" style="margin-top:12px">교시를 누르면 배운 것과 이해도를 기록할 수 있어요</p>
+    </div>
+    <div class="card" id="reflection-card">
+      <h2>🌙 하루를 마치며 <span class="saved hidden" id="r-saved">저장됨 ✅</span></h2>
+      <p class="prompt-line" id="r-prompt"></p>
+      <textarea id="r-text" rows="5" maxlength="1000"></textarea>
+      <div class="count"><span id="r-count">0</span> / 1000</div>
+      <button type="button" class="full" id="r-save" style="margin-top:10px">저장하기</button>
+      <div class="msg" id="r-msg"></div>
     </div>
   </section>
 
@@ -303,6 +350,7 @@
     <div class="tabs ttabs">
       <button type="button" data-tab="tp-timetable" class="on">📅 시간표</button>
       <button type="button" data-tab="tp-notices">📢 알림</button>
+      <button type="button" data-tab="tp-prompts">🌅 아침·성찰</button>
       <button type="button" data-tab="tp-roster">📋 학생 명단</button>
     </div>
 
@@ -364,6 +412,46 @@
       <div class="card">
         <h2>올린 알림</h2>
         <div id="notice-list"></div>
+      </div>
+    </div>
+
+    <!-- 아침활동 · 안내 문구 -->
+    <div id="tp-prompts" class="tpanel hidden">
+      <div class="card">
+        <h2>평소 설정</h2>
+        <label>아침활동 <span class="hint">학생 화면 "하루를 시작하며"에 보여요</span></label>
+        <div class="row">
+          <select id="pd-act-sel"><option>독서</option><option>개인활동</option><option value="free">자유입력</option></select>
+          <input id="pd-act-free" class="hidden" maxlength="20" placeholder="예: 수학 익힘">
+        </div>
+        <label>아침 안내 문구 <span class="hint">"하루를 시작하며" 칸 위에 보여요</span></label>
+        <input id="pd-morning" maxlength="100">
+        <label>하루 끝 안내 문구 <span class="hint">"하루를 마치며" 칸 위에 보여요</span></label>
+        <input id="pd-reflection" maxlength="100">
+        <button type="button" class="full" id="btn-pd-save">저장</button>
+        <div class="msg" id="pd-msg"></div>
+      </div>
+      <div class="card">
+        <h2>날짜별로 바꾸기</h2>
+        <p class="hint">다른 활동을 하는 날만 바꿔요. 비워 둔 칸은 평소 설정대로 보여요.</p>
+        <label>날짜</label>
+        <input type="date" id="pdd-date" style="max-width:220px">
+        <label>아침활동</label>
+        <div class="row">
+          <select id="pdd-act-sel"><option value="">평소대로</option><option>독서</option><option>개인활동</option><option value="free">자유입력</option></select>
+          <input id="pdd-act-free" class="hidden" maxlength="20" placeholder="예: 학급 회의">
+        </div>
+        <label>아침 안내 문구</label>
+        <input id="pdd-morning" maxlength="100" placeholder="비우면 평소 문구">
+        <label>하루 끝 안내 문구</label>
+        <input id="pdd-reflection" maxlength="100" placeholder="비우면 평소 문구">
+        <div class="row" style="margin-top:16px">
+          <button type="button" id="btn-pdd-save">이 날만 바꾸기</button>
+          <button type="button" class="light" id="btn-pdd-clear">평소대로 되돌리기</button>
+        </div>
+        <div class="msg" id="pdd-msg"></div>
+        <h3 style="margin:20px 0 8px">바뀌는 날</h3>
+        <div id="pdd-list" class="chips"></div>
       </div>
     </div>
 
@@ -807,8 +895,57 @@
         home.periods = h.periods.filter(function (p) { return p.subject; });
         home.records = h.records || {};
         renderPeriods();
+        renderMorning(h.morning);
+        renderReflection(h.reflection);
       });
     }
+
+    /* ---------- 학생: 하루를 시작하며 · 하루를 마치며 ---------- */
+    var mood = '';
+    function renderMorning(m) {
+      var r = m.record || { mood: '', goal: '' };
+      $('m-activity').textContent = m.activity || '자유롭게';
+      $('m-prompt').textContent = m.prompt;
+      $('m-text').value = r.goal;
+      $('m-count').textContent = r.goal.length;
+      mood = r.mood;
+      paintMoods();
+      $('m-saved').classList.toggle('hidden', !m.record);
+      setMsg($('m-msg'));
+    }
+    function paintMoods() {
+      document.querySelectorAll('#m-moods button').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.m === mood);
+      });
+    }
+    document.querySelectorAll('#m-moods button').forEach(function (b) {
+      b.addEventListener('click', function () { mood = b.dataset.m; paintMoods(); setMsg($('m-msg')); });
+    });
+    $('m-text').addEventListener('input', function () { $('m-count').textContent = this.value.length; setMsg($('m-msg')); });
+    $('m-save').addEventListener('click', function () {
+      if (!mood) return setMsg($('m-msg'), 'err', '오늘 기분 이모지를 골라 주세요.');
+      call('saveMorning', [state.token, mood, $('m-text').value], function () {
+        $('m-saved').classList.remove('hidden');
+        setMsg($('m-msg'), 'ok', '저장했어요 ✅');
+      }, function (m) { setMsg($('m-msg'), 'err', m); });
+    });
+
+    function renderReflection(rf) {
+      var c = rf.record ? rf.record.content : '';
+      $('r-prompt').textContent = rf.prompt;
+      $('r-text').value = c;
+      $('r-count').textContent = c.length;
+      $('r-saved').classList.toggle('hidden', !rf.record);
+      setMsg($('r-msg'));
+    }
+    $('r-text').addEventListener('input', function () { $('r-count').textContent = this.value.length; setMsg($('r-msg')); });
+    $('r-save').addEventListener('click', function () {
+      if (!$('r-text').value.trim()) return setMsg($('r-msg'), 'err', '하루를 마치며 하고 싶은 말을 적어 주세요.');
+      call('saveReflection', [state.token, $('r-text').value], function () {
+        $('r-saved').classList.remove('hidden');
+        setMsg($('r-msg'), 'ok', '저장했어요 ✅ 오늘 하루도 수고했어요!');
+      }, function (m) { setMsg($('r-msg'), 'err', m); });
+    });
 
     /* ---------- 학생: 교시 기록 ---------- */
     var home = { periods: [], records: {} };
@@ -898,6 +1035,7 @@
       try { localStorage.setItem(TAB_KEY, id); } catch (e) {}
       if (id === 'tp-timetable') loadTimetable();
       if (id === 'tp-notices') loadNotices();
+      if (id === 'tp-prompts') loadPrompts();
       if (id === 'tp-roster') loadStudents();
     }
     document.querySelectorAll('.ttabs button').forEach(function (b) {
@@ -1126,6 +1264,92 @@
         loadNotices();
       }, function (m) { setMsg(msg, 'err', m); });
     });
+
+    /* ---------- 선생님: 아침활동 · 안내 문구 ---------- */
+    var ACT_CHOICES = ['독서', '개인활동'];
+    function setActivity(prefix, text) {
+      var sel = $(prefix + '-act-sel'), free = $(prefix + '-act-free');
+      if (!text && sel.querySelector('option[value=""]')) sel.value = '';
+      else if (ACT_CHOICES.indexOf(text) >= 0) sel.value = text;
+      else { sel.value = 'free'; free.value = text; }
+      free.classList.toggle('hidden', sel.value !== 'free');
+    }
+    function getActivity(prefix) {
+      var sel = $(prefix + '-act-sel');
+      return sel.value === 'free' ? $(prefix + '-act-free').value.trim() : sel.value;
+    }
+    ['pd', 'pdd'].forEach(function (prefix) {
+      $(prefix + '-act-sel').addEventListener('change', function () {
+        var isFree = this.value === 'free';
+        $(prefix + '-act-free').classList.toggle('hidden', !isFree);
+        if (isFree) $(prefix + '-act-free').focus();
+      });
+    });
+
+    function loadPrompts() {
+      if (!$('pdd-date').value) $('pdd-date').value = localDate();
+      call('getPromptSettings', [state.token], function (r) {
+        setActivity('pd', r.defaults.activity);
+        $('pd-morning').value = r.defaults.morning;
+        $('pd-reflection').value = r.defaults.reflection;
+        renderPromptDates(r.dates);
+        loadPromptDay();
+      });
+    }
+    $('btn-pd-save').addEventListener('click', function () {
+      if ($('pd-act-sel').value === 'free' && !$('pd-act-free').value.trim()) {
+        return setMsg($('pd-msg'), 'err', '자유입력 활동 이름을 적어 주세요.');
+      }
+      var settings = { activity: getActivity('pd'), morning: $('pd-morning').value, reflection: $('pd-reflection').value };
+      call('savePromptDefaults', [state.token, settings], function (r) {
+        setActivity('pd', r.defaults.activity);
+        $('pd-morning').value = r.defaults.morning;
+        $('pd-reflection').value = r.defaults.reflection;
+        setMsg($('pd-msg'), 'ok', '저장했어요! 비워 둔 문구는 처음 기본 문구로 돌아가요.');
+      }, function (m) { setMsg($('pd-msg'), 'err', m); });
+    });
+
+    function loadPromptDay() {
+      var d = $('pdd-date').value;
+      if (!d) return;
+      call('getPromptDay', [state.token, d], function (r) {
+        $('pdd-act-free').value = '';
+        setActivity('pdd', r.activity);
+        $('pdd-morning').value = r.morning;
+        $('pdd-reflection').value = r.reflection;
+      });
+    }
+    $('pdd-date').addEventListener('change', function () { setMsg($('pdd-msg')); loadPromptDay(); });
+    $('btn-pdd-save').addEventListener('click', function () {
+      if ($('pdd-act-sel').value === 'free' && !$('pdd-act-free').value.trim()) {
+        return setMsg($('pdd-msg'), 'err', '자유입력 활동 이름을 적어 주세요.');
+      }
+      var settings = { activity: getActivity('pdd'), morning: $('pdd-morning').value, reflection: $('pdd-reflection').value };
+      call('savePromptDay', [state.token, $('pdd-date').value, settings], function (r) {
+        renderPromptDates(r.dates);
+        setMsg($('pdd-msg'), 'ok', dateText(r.date) + ' 설정을 저장했어요.');
+      }, function (m) { setMsg($('pdd-msg'), 'err', m); });
+    });
+    $('btn-pdd-clear').addEventListener('click', function () {
+      call('savePromptDay', [state.token, $('pdd-date').value, {}], function (r) {
+        renderPromptDates(r.dates);
+        loadPromptDay();
+        setMsg($('pdd-msg'), 'ok', '평소대로 되돌렸어요.');
+      }, function (m) { setMsg($('pdd-msg'), 'err', m); });
+    });
+    function renderPromptDates(list) {
+      var box = $('pdd-list');
+      box.innerHTML = '';
+      if (!list.length) { box.innerHTML = '<span class="hint">아직 없어요.</span>'; return; }
+      list.forEach(function (o) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip';
+        b.textContent = dateText(o.date, o.weekdayName);
+        b.addEventListener('click', function () { $('pdd-date').value = o.date; setMsg($('pdd-msg')); loadPromptDay(); });
+        box.appendChild(b);
+      });
+    }
 
     /* ---------- 시작 ---------- */
     call('getAppState', [], function (s) {

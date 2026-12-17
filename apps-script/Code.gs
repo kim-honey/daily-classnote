@@ -395,7 +395,16 @@ function getHome(token) {
     periods: day.periods,
     isOverride: day.isOverride,
     notices: notices,
-    records: me.role === 'student' ? periodRecordsOf_(me.user_id, today) : {}
+    records: me.role === 'student' ? periodRecordsOf_(me.user_id, today) : {},
+    morning: {
+      activity: promptFor_(me.class_code, 'activity', today),
+      prompt: promptFor_(me.class_code, 'morning', today),
+      record: me.role === 'student' ? morningOf_(me.user_id, today) : null
+    },
+    reflection: {
+      prompt: promptFor_(me.class_code, 'reflection', today),
+      record: me.role === 'student' ? reflectionOf_(me.user_id, today) : null
+    }
   };
 }
 
@@ -448,6 +457,175 @@ function savePeriodRecord(token, period, learned, understanding) {
       appendRows_('record_revisions', revs);
     }
     return { saved: true, isNew: false, changed: revs.length, record: { learned: learned, understanding: understanding } };
+  });
+}
+
+/* ===================== 5단계: 아침 기록 · 하루 끝 성찰 ===================== */
+
+/** 기분 이모지 7개 (PRD 16장) */
+var MOODS = ['😄', '🙂', '😐', '😢', '😠', '😴', '😟'];
+var MORNING_MAX = 200;      // 하루를 시작하며 최대 글자 수
+var REFLECTION_MAX = 1000;  // 하루를 마치며 최대 글자 수
+var PROMPT_MAX = 100;       // 안내 문구 최대 글자 수
+var ACTIVITY_MAX = 20;      // 아침활동 이름 최대 글자 수
+var PROMPT_KINDS = ['activity', 'morning', 'reflection'];
+
+/**
+ * [학생] 아침 기록 저장 (오늘만). 기분 이모지는 필수, 하루를 시작하며(goal 칸)는 선택.
+ * 아침활동은 학생이 쓰지 않고, 저장할 때 그날 선생님이 정한 활동을 함께 적어 둔다.
+ */
+function saveMorning(token, mood, text) {
+  var me = requireUser_(token, 'student');
+  var today = today_();
+  mood = clean_(mood);
+  if (MOODS.indexOf(mood) < 0) throw new Error('오늘 기분 이모지를 골라 주세요.');
+  text = safeText_(clean_(text));
+  if (text.length > MORNING_MAX) throw new Error('하루를 시작하며는 ' + MORNING_MAX + '자까지 쓸 수 있어요.');
+  var activity = promptFor_(me.class_code, 'activity', today);
+  return withLock_(function () {
+    var record = upsertDaily_('morning_records', 'morning', me, today,
+      { mood: mood, goal: text }, { activity: activity, activity_note: '' });
+    return { saved: true, record: { mood: record.mood, goal: record.goal } };
+  });
+}
+
+/** [학생] 하루 끝 성찰 저장 (오늘만). 내용 필수 */
+function saveReflection(token, content) {
+  var me = requireUser_(token, 'student');
+  var today = today_();
+  content = safeText_(clean_(content).replace(/\r/g, ''));
+  if (!content) throw new Error('하루를 마치며 하고 싶은 말을 적어 주세요.');
+  if (content.length > REFLECTION_MAX) throw new Error(REFLECTION_MAX + '자까지 쓸 수 있어요.');
+  return withLock_(function () {
+    var record = upsertDaily_('reflections', 'reflection', me, today, { content: content }, {});
+    return { saved: true, record: { content: record.content } };
+  });
+}
+
+/**
+ * 학생 하루 기록 한 줄을 만들거나 고친다. 바뀐 칸(fields)은 record_revisions에 남긴다.
+ * extra = 새로 만들 때만 넣는 칸
+ */
+function upsertDaily_(sheet, targetType, me, date, fields, extra) {
+  var now = now_();
+  var old = readAll_(sheet).filter(function (r) {
+    return r.student_id === me.user_id && r.date === date;
+  })[0];
+  if (!old) {
+    var obj = { record_id: newId_(), student_id: me.user_id, date: date, created_at: now, updated_at: now };
+    Object.keys(extra).forEach(function (k) { obj[k] = extra[k]; });
+    Object.keys(fields).forEach(function (k) { obj[k] = fields[k]; });
+    appendRow_(sheet, obj);
+    return obj;
+  }
+  var revs = [];
+  Object.keys(fields).forEach(function (f) {
+    if (old[f] !== fields[f]) revs.push({
+      revision_id: newId_(), target_type: targetType, target_id: old.record_id, field: f,
+      old_value: old[f], new_value: fields[f], edited_by: me.user_id, edited_at: now
+    });
+  });
+  if (revs.length) {
+    var changes = { updated_at: now };
+    Object.keys(fields).forEach(function (k) { changes[k] = fields[k]; old[k] = fields[k]; });
+    updateRow_(sheet, old._row, changes);
+    appendRows_('record_revisions', revs);
+  }
+  return old;
+}
+
+function morningOf_(studentId, date) {
+  var r = readAll_('morning_records').filter(function (x) {
+    return x.student_id === studentId && x.date === date;
+  })[0];
+  return r ? { mood: r.mood, goal: r.goal } : null;
+}
+
+function reflectionOf_(studentId, date) {
+  var r = readAll_('reflections').filter(function (x) {
+    return x.student_id === studentId && x.date === date;
+  })[0];
+  return r ? { content: r.content } : null;
+}
+
+/** 그날 쓸 문구: 날짜별 지정 → 학급 기본값 → 앱 기본값 */
+function promptFor_(classCode, kind, date) {
+  var rows = readAll_('prompt_settings').filter(function (r) {
+    return r.class_code === classCode && r.kind === kind;
+  });
+  var day = rows.filter(function (r) { return r.date === date && r.text; })[0];
+  if (day) return day.text;
+  var def = rows.filter(function (r) { return !r.date && r.text; })[0];
+  if (def) return def.text;
+  var app = DEFAULT_PROMPTS.filter(function (p) { return p[1] === kind; })[0];
+  return app ? app[3] : '';
+}
+
+/** [교사] 아침활동·안내 문구: 기본값과 오늘 이후 날짜별 지정 목록 */
+function getPromptSettings(token) {
+  var teacher = requireUser_(token, 'teacher');
+  var today = today_();
+  var defaults = {};
+  PROMPT_KINDS.forEach(function (k) { defaults[k] = promptFor_(teacher.class_code, k, ''); });
+  return { defaults: defaults, dates: promptDates_(teacher.class_code, today) };
+}
+
+/** [교사] 기본값 저장. settings = {activity, morning, reflection} (빈칸이면 앱 기본값) */
+function savePromptDefaults(token, settings) {
+  var teacher = requireUser_(token, 'teacher');
+  var rows = cleanPrompts_(teacher.class_code, '', settings);
+  return withLock_(function () {
+    rewriteRows_('prompt_settings', function (r) {
+      return r.class_code === teacher.class_code && !r.date;
+    }, rows);
+    return getPromptSettings(token);
+  });
+}
+
+/** [교사] 한 날짜의 지정값. 빈칸 = 그날은 기본값대로 */
+function getPromptDay(token, date) {
+  var teacher = requireUser_(token, 'teacher');
+  date = checkDate_(date);
+  var out = { date: date, weekdayName: WEEKDAY_NAMES[weekdayOf_(date)] };
+  PROMPT_KINDS.forEach(function (k) { out[k] = ''; });
+  readAll_('prompt_settings').forEach(function (r) {
+    if (r.class_code === teacher.class_code && r.date === date && PROMPT_KINDS.indexOf(r.kind) >= 0) out[r.kind] = r.text;
+  });
+  return out;
+}
+
+/** [교사] 한 날짜만 바꾸기. 모두 빈칸이면 그날 지정이 지워진다 */
+function savePromptDay(token, date, settings) {
+  var teacher = requireUser_(token, 'teacher');
+  date = checkDate_(date);
+  var rows = cleanPrompts_(teacher.class_code, date, settings);
+  return withLock_(function () {
+    rewriteRows_('prompt_settings', function (r) {
+      return r.class_code === teacher.class_code && r.date === date;
+    }, rows);
+    return { date: date, dates: promptDates_(teacher.class_code, today_()) };
+  });
+}
+
+function cleanPrompts_(classCode, date, settings) {
+  settings = settings || {};
+  var rows = [];
+  PROMPT_KINDS.forEach(function (k) {
+    var text = safeText_(clean_(settings[k]).replace(/\s+/g, ' '));
+    var max = k === 'activity' ? ACTIVITY_MAX : PROMPT_MAX;
+    if (text.length > max) throw new Error((k === 'activity' ? '아침활동은 ' : '안내 문구는 ') + max + '자까지 쓸 수 있어요.');
+    if (text) rows.push({ class_code: classCode, kind: k, date: date, text: text });
+  });
+  return rows;
+}
+
+function promptDates_(classCode, fromDate) {
+  var seen = {};
+  readAll_('prompt_settings').forEach(function (r) {
+    if (r.class_code === classCode && r.date && r.date >= fromDate && r.text) seen[r.date] = true;
+  });
+  return Object.keys(seen).sort().map(function (d) {
+    return { date: d, weekdayName: WEEKDAY_NAMES[weekdayOf_(d)] };
   });
 }
 
