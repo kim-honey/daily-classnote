@@ -380,30 +380,43 @@ var PERIODS = 6;
  * 오늘 화면 (학생 첫 화면): 오늘 날짜, 오늘 시간표, 학급 알림
  * 선생님도 불러서 '학생 화면 미리 보기'에 쓸 수 있다.
  */
-function getHome(token) {
+function getHome(token, date) {
   var me = requireUser_(token, null);
   var today = today_();
-  var day = dayTimetable_(me.class_code, today);
+  var d = recordDate_(date, today);
+  var isStudent = me.role === 'student';
+  var day = dayTimetable_(me.class_code, d);
+  var revs = isStudent ? revisionCounts_(me.user_id) : {};
+  var records = isStudent ? periodRecordsOf_(me.user_id, d, revs) : {};
+  // 시간표가 나중에 바뀌어 과목이 비어도, 그날 쓴 기록이 있으면 그 과목으로 보여 준다
+  var periods = day.periods.map(function (p) {
+    var r = records[p.period];
+    return { period: p.period, subject: p.subject || (r ? r.subject : '') };
+  });
   var from = addDays_(today, -6);
-  var notices = readAll_('notices')
+  var notices = d !== today ? [] : readAll_('notices')
     .filter(function (n) { return n.class_code === me.class_code && n.date <= today && n.date >= from; })
     .sort(function (a, b) { return (b.date + b.created_at).localeCompare(a.date + a.created_at); })
     .map(function (n) { return { date: n.date, content: n.content, isToday: n.date === today }; });
+  var morning = isStudent ? morningOf_(me.user_id, d, revs) : null;
   return {
-    date: today,
-    weekdayName: WEEKDAY_NAMES[weekdayOf_(today)],
-    periods: day.periods,
+    date: d,
+    today: today,
+    isToday: d === today,
+    weekdayName: WEEKDAY_NAMES[weekdayOf_(d)],
+    periods: periods,
     isOverride: day.isOverride,
     notices: notices,
-    records: me.role === 'student' ? periodRecordsOf_(me.user_id, today) : {},
+    records: records,
     morning: {
-      activity: promptFor_(me.class_code, 'activity', today),
-      prompt: promptFor_(me.class_code, 'morning', today),
-      record: me.role === 'student' ? morningOf_(me.user_id, today) : null
+      // 지난 날은 저장할 때 남긴 그날 활동을 우선 보여 준다
+      activity: morning && morning.activity ? morning.activity : promptFor_(me.class_code, 'activity', d),
+      prompt: promptFor_(me.class_code, 'morning', d),
+      record: morning
     },
     reflection: {
-      prompt: promptFor_(me.class_code, 'reflection', today),
-      record: me.role === 'student' ? reflectionOf_(me.user_id, today) : null
+      prompt: promptFor_(me.class_code, 'reflection', d),
+      record: isStudent ? reflectionOf_(me.user_id, d, revs) : null
     }
   };
 }
@@ -418,9 +431,9 @@ var LEARNED_MAX = 100; // 배운 것 한 줄 최대 글자 수
  * [학생] 교시 기록 저장 (오늘만). 배운 것 한 줄과 이해도 둘 다 필수.
  * 이미 있으면 고치고, 바뀐 칸은 record_revisions에 이력으로 남긴다 (PRD H-2).
  */
-function savePeriodRecord(token, period, learned, understanding) {
+function savePeriodRecord(token, period, learned, understanding, date) {
   var me = requireUser_(token, 'student');
-  var today = today_();
+  var d = recordDate_(date, today_());
   var p = toNumber_(period);
   if (p < 1 || p > PERIODS) throw new Error('교시를 다시 골라 주세요.');
   learned = safeText_(clean_(learned).replace(/\s+/g, ' '));
@@ -429,34 +442,18 @@ function savePeriodRecord(token, period, learned, understanding) {
   understanding = clean_(understanding);
   if (UNDERSTANDING.indexOf(understanding) < 0) throw new Error('이해도 이모지를 골라 주세요.');
 
-  var subject = dayTimetable_(me.class_code, today).periods[p - 1].subject;
-  if (!subject) throw new Error('오늘 ' + p + '교시는 수업이 없어요.');
-
   return withLock_(function () {
-    var now = now_();
-    var old = readAll_('period_records').filter(function (r) {
-      return r.student_id === me.user_id && r.date === today && Number(r.period) === p;
-    })[0];
-    if (!old) {
-      appendRow_('period_records', {
-        record_id: newId_(), student_id: me.user_id, date: today, period: p, subject: subject,
-        learned: learned, understanding: understanding, created_at: now, updated_at: now
-      });
-      return { saved: true, isNew: true, record: { learned: learned, understanding: understanding } };
-    }
-    var revs = [];
-    ['learned', 'understanding'].forEach(function (f) {
-      var nv = f === 'learned' ? learned : understanding;
-      if (old[f] !== nv) revs.push({
-        revision_id: newId_(), target_type: 'period', target_id: old.record_id, field: f,
-        old_value: old[f], new_value: nv, edited_by: me.user_id, edited_at: now
-      });
-    });
-    if (revs.length) {
-      updateRow_('period_records', old._row, { learned: learned, understanding: understanding, updated_at: now });
-      appendRows_('record_revisions', revs);
-    }
-    return { saved: true, isNew: false, changed: revs.length, record: { learned: learned, understanding: understanding } };
+    var match = function (r) { return r.student_id === me.user_id && r.date === d && Number(r.period) === p; };
+    var old = readAll_('period_records').filter(match)[0];
+    var subject = old ? old.subject : dayTimetable_(me.class_code, d).periods[p - 1].subject;
+    if (!subject) throw new Error((d === today_() ? '오늘 ' : '그날 ') + p + '교시는 수업이 없어요.');
+    var res = upsertRecord_('period_records', 'period', me, match,
+      { learned: learned, understanding: understanding },
+      { date: d, period: p, subject: subject });
+    return {
+      saved: true, isNew: res.isNew, changed: res.changed,
+      record: { learned: learned, understanding: understanding, subject: subject, revCount: res.revCount }
+    };
   });
 }
 
@@ -474,53 +471,54 @@ var PROMPT_KINDS = ['activity', 'morning', 'reflection'];
  * [학생] 아침 기록 저장 (오늘만). 기분 이모지는 필수, 하루를 시작하며(goal 칸)는 선택.
  * 아침활동은 학생이 쓰지 않고, 저장할 때 그날 선생님이 정한 활동을 함께 적어 둔다.
  */
-function saveMorning(token, mood, text) {
+function saveMorning(token, mood, text, date) {
   var me = requireUser_(token, 'student');
-  var today = today_();
+  var d = recordDate_(date, today_());
   mood = clean_(mood);
-  if (MOODS.indexOf(mood) < 0) throw new Error('오늘 기분 이모지를 골라 주세요.');
+  if (MOODS.indexOf(mood) < 0) throw new Error('기분 이모지를 골라 주세요.');
   text = safeText_(clean_(text));
   if (text.length > MORNING_MAX) throw new Error('하루를 시작하며는 ' + MORNING_MAX + '자까지 쓸 수 있어요.');
-  var activity = promptFor_(me.class_code, 'activity', today);
+  var activity = promptFor_(me.class_code, 'activity', d);
   return withLock_(function () {
-    var record = upsertDaily_('morning_records', 'morning', me, today,
-      { mood: mood, goal: text }, { activity: activity, activity_note: '' });
-    return { saved: true, record: { mood: record.mood, goal: record.goal } };
+    var res = upsertRecord_('morning_records', 'morning', me,
+      function (r) { return r.student_id === me.user_id && r.date === d; },
+      { mood: mood, goal: text }, { date: d, activity: activity, activity_note: '' });
+    return { saved: true, record: { mood: mood, goal: text, activity: res.record.activity, revCount: res.revCount } };
   });
 }
 
 /** [학생] 하루 끝 성찰 저장 (오늘만). 내용 필수 */
-function saveReflection(token, content) {
+function saveReflection(token, content, date) {
   var me = requireUser_(token, 'student');
-  var today = today_();
+  var d = recordDate_(date, today_());
   content = safeText_(clean_(content).replace(/\r/g, ''));
   if (!content) throw new Error('하루를 마치며 하고 싶은 말을 적어 주세요.');
   if (content.length > REFLECTION_MAX) throw new Error(REFLECTION_MAX + '자까지 쓸 수 있어요.');
   return withLock_(function () {
-    var record = upsertDaily_('reflections', 'reflection', me, today, { content: content }, {});
-    return { saved: true, record: { content: record.content } };
+    var res = upsertRecord_('reflections', 'reflection', me,
+      function (r) { return r.student_id === me.user_id && r.date === d; },
+      { content: content }, { date: d });
+    return { saved: true, record: { content: content, revCount: res.revCount } };
   });
 }
 
 /**
- * 학생 하루 기록 한 줄을 만들거나 고친다. 바뀐 칸(fields)은 record_revisions에 남긴다.
- * extra = 새로 만들 때만 넣는 칸
+ * 학생 기록 한 줄을 만들거나 고친다 (match = 같은 기록 찾는 조건).
+ * 바뀐 칸(fields)은 record_revisions에 남긴다. extra = 새로 만들 때만 넣는 칸
  */
-function upsertDaily_(sheet, targetType, me, date, fields, extra) {
+function upsertRecord_(sheet, targetType, me, match, fields, extra) {
   var now = now_();
-  var old = readAll_(sheet).filter(function (r) {
-    return r.student_id === me.user_id && r.date === date;
-  })[0];
+  var old = readAll_(sheet).filter(match)[0];
   if (!old) {
-    var obj = { record_id: newId_(), student_id: me.user_id, date: date, created_at: now, updated_at: now };
+    var obj = { record_id: newId_(), student_id: me.user_id, created_at: now, updated_at: now };
     Object.keys(extra).forEach(function (k) { obj[k] = extra[k]; });
     Object.keys(fields).forEach(function (k) { obj[k] = fields[k]; });
     appendRow_(sheet, obj);
-    return obj;
+    return { record: obj, isNew: true, changed: 0, revCount: 0 };
   }
   var revs = [];
   Object.keys(fields).forEach(function (f) {
-    if (old[f] !== fields[f]) revs.push({
+    if (old[f] !== String(fields[f])) revs.push({
       revision_id: newId_(), target_type: targetType, target_id: old.record_id, field: f,
       old_value: old[f], new_value: fields[f], edited_by: me.user_id, edited_at: now
     });
@@ -531,21 +529,22 @@ function upsertDaily_(sheet, targetType, me, date, fields, extra) {
     updateRow_(sheet, old._row, changes);
     appendRows_('record_revisions', revs);
   }
-  return old;
+  var count = readAll_('record_revisions').filter(function (r) { return r.target_id === old.record_id; }).length;
+  return { record: old, isNew: false, changed: revs.length, revCount: count };
 }
 
-function morningOf_(studentId, date) {
+function morningOf_(studentId, date, revs) {
   var r = readAll_('morning_records').filter(function (x) {
     return x.student_id === studentId && x.date === date;
   })[0];
-  return r ? { mood: r.mood, goal: r.goal } : null;
+  return r ? { mood: r.mood, goal: r.goal, activity: r.activity, revCount: (revs || {})[r.record_id] || 0 } : null;
 }
 
-function reflectionOf_(studentId, date) {
+function reflectionOf_(studentId, date, revs) {
   var r = readAll_('reflections').filter(function (x) {
     return x.student_id === studentId && x.date === date;
   })[0];
-  return r ? { content: r.content } : null;
+  return r ? { content: r.content, revCount: (revs || {})[r.record_id] || 0 } : null;
 }
 
 /** 그날 쓸 문구: 날짜별 지정 → 학급 기본값 → 앱 기본값 */
@@ -630,14 +629,74 @@ function promptDates_(classCode, fromDate) {
 }
 
 /** 한 학생의 하루 교시 기록 → { 교시번호: {learned, understanding, subject} } */
-function periodRecordsOf_(studentId, date) {
+function periodRecordsOf_(studentId, date, revs) {
   var out = {};
   readAll_('period_records').forEach(function (r) {
     if (r.student_id === studentId && r.date === date) {
-      out[r.period] = { learned: r.learned, understanding: r.understanding, subject: r.subject };
+      out[r.period] = {
+        learned: r.learned, understanding: r.understanding, subject: r.subject,
+        revCount: (revs || {})[r.record_id] || 0
+      };
     }
   });
   return out;
+}
+
+/* ===================== 6단계: 지난 기록과 변경 이력 ===================== */
+
+/** 기록할 날짜: 빈칸이면 오늘. 앞으로 올 날짜는 안 됨 */
+function recordDate_(date, today) {
+  if (!clean_(date)) return today;
+  var d = checkDate_(date);
+  if (d > today) throw new Error('앞으로 올 날짜에는 아직 기록할 수 없어요.');
+  return d;
+}
+
+/** 한 학생의 기록별 고친 횟수 { record_id: 횟수 } */
+function revisionCounts_(studentId) {
+  var ids = {};
+  ['period_records', 'morning_records', 'reflections'].forEach(function (name) {
+    readAll_(name).forEach(function (r) { if (r.student_id === studentId) ids[r.record_id] = true; });
+  });
+  var out = {};
+  readAll_('record_revisions').forEach(function (v) {
+    if (ids[v.target_id]) out[v.target_id] = (out[v.target_id] || 0) + 1;
+  });
+  return out;
+}
+
+var HISTORY_SHEETS = { period: 'period_records', morning: 'morning_records', reflection: 'reflections' };
+
+/**
+ * 기록 하나의 변경 이력 (PRD H-3, H-4). 학생은 자기 것만, 교사는 우리 반 학생 것을 본다.
+ * type = period / morning / reflection, period는 교시 기록일 때만. 교사는 studentNumber(번호)를 준다.
+ */
+function getRecordHistory(token, type, date, period, studentNumber) {
+  var me = requireUser_(token, null);
+  var owner = me;
+  if (me.role === 'teacher') {
+    owner = findUser_(function (u) {
+      return Number(u.number) === toNumber_(studentNumber) && u.role === 'student' && u.class_code === me.class_code;
+    });
+    if (!owner) throw new Error('학생을 찾을 수 없어요.');
+  }
+  var sheet = HISTORY_SHEETS[type];
+  if (!sheet) throw new Error('기록 종류를 다시 골라 주세요.');
+  var d = checkDate_(date);
+  var p = toNumber_(period);
+  var rec = readAll_(sheet).filter(function (r) {
+    return r.student_id === owner.user_id && r.date === d && (type !== 'period' || Number(r.period) === p);
+  })[0];
+  if (!rec) return { exists: false, revisions: [] };
+  var revisions = readAll_('record_revisions')
+    .filter(function (v) { return v.target_id === rec.record_id; })
+    .sort(function (a, b) { return a.edited_at.localeCompare(b.edited_at); })
+    .map(function (v) { return { field: v.field, oldValue: v.old_value, newValue: v.new_value, at: v.edited_at }; });
+  var current = {};
+  ['learned', 'understanding', 'subject', 'mood', 'goal', 'content'].forEach(function (k) {
+    if (rec.hasOwnProperty(k)) current[k] = rec[k];
+  });
+  return { exists: true, createdAt: rec.created_at, current: current, revisions: revisions };
 }
 
 /** [교사] 기본 시간표(월~금 × 1~6교시)와 앞으로 바뀌는 날짜 목록 */

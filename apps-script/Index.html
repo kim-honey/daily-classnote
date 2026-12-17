@@ -189,6 +189,19 @@
       font-size: 17px; padding: 11px 12px; border: 2px solid #e5ddd0; border-radius: 12px;
       background: #fffdf9; font-family: inherit;
     }
+    /* 날짜 옮기기 · 변경 이력 */
+    .datebar { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+    .datebar input { flex: 1; min-width: 0; text-align: center; font-size: 16px; padding: 10px 8px; }
+    .datebar button, .pastnote button { flex: 0 0 auto; white-space: nowrap; }
+    .pastnote { background: #eef3fb; color: #2d4a7a; border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .histbtn { background: none; color: #8a6a3a; font-size: 14px; font-weight: 600; padding: 6px 0; text-decoration: underline; }
+    .timeline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 30px; margin: 4px 0 14px; }
+    .timeline .arrow { font-size: 16px; color: #aaa; }
+    .hist-item { border-left: 3px solid #f0c27a; padding: 6px 0 6px 12px; margin-bottom: 10px; }
+    .hist-item .when { font-size: 13px; color: #a07a30; font-weight: 700; }
+    .hist-item .what { font-size: 15px; white-space: pre-wrap; }
+    .hist-item .what.emo { font-size: 24px; }
+    .hist-item .old { color: #999; text-decoration: line-through; }
     #busy { z-index: 20; }
     #busy {
       position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
@@ -299,6 +312,15 @@
       <h1 id="student-hello"></h1>
       <p class="sub" id="student-date" style="margin:0"></p>
     </div>
+    <div class="datebar">
+      <button type="button" class="light small" id="d-prev">◀ 전날</button>
+      <input type="date" id="d-pick" aria-label="기록할 날짜">
+      <button type="button" class="light small" id="d-next">다음날 ▶</button>
+    </div>
+    <div class="pastnote hidden" id="d-pastnote">
+      <span id="d-pasttext"></span>
+      <button type="button" class="small" id="d-today">오늘로</button>
+    </div>
     <div class="card hidden" id="home-notices-card">
       <h2>📢 학급 알림</h2>
       <div id="home-notices"></div>
@@ -306,7 +328,7 @@
     <div class="card" id="morning-card">
       <h2>🌅 하루를 시작하며 <span class="saved hidden" id="m-saved">저장됨 ✅</span></h2>
       <p class="activity">오늘의 아침활동: <b id="m-activity"></b></p>
-      <label>오늘 기분 <span class="req">*</span></label>
+      <label>기분 <span class="req">*</span></label>
       <div class="moods" id="m-moods">
         <button type="button" data-m="😄"><span class="e">😄</span>신나요</button>
         <button type="button" data-m="🙂"><span class="e">🙂</span>좋아요</button>
@@ -322,9 +344,10 @@
       <div class="count"><span id="m-count">0</span> / 200</div>
       <button type="button" class="full" id="m-save" style="margin-top:10px">저장하기</button>
       <div class="msg" id="m-msg"></div>
+      <button type="button" class="histbtn hidden" id="m-hist">🕘 변경 이력 보기</button>
     </div>
     <div class="card">
-      <h2>📅 오늘의 시간표</h2>
+      <h2 id="home-tt-title">📅 오늘의 시간표</h2>
       <p id="home-progress" class="progress hidden"></p>
       <p id="home-override" class="tag hidden" style="display:inline-block;margin:0 0 12px">🔔 오늘은 시간표가 바뀌었어요</p>
       <div id="home-periods"></div>
@@ -337,6 +360,7 @@
       <div class="count"><span id="r-count">0</span> / 1000</div>
       <button type="button" class="full" id="r-save" style="margin-top:10px">저장하기</button>
       <div class="msg" id="r-msg"></div>
+      <button type="button" class="histbtn hidden" id="r-hist">🕘 변경 이력 보기</button>
     </div>
   </section>
 
@@ -497,10 +521,21 @@
         <button type="button" data-u="😵"><span class="e">😵</span>어려웠어요</button>
       </div>
       <div id="rec-msg" class="msg"></div>
+      <button type="button" class="histbtn hidden" id="rec-hist">🕘 변경 이력 보기</button>
       <div class="actions">
         <button type="button" class="light" id="rec-cancel">닫기</button>
         <button type="button" id="rec-save">저장하기</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 변경 이력 팝업 -->
+  <div id="hist-bg" class="modal-bg hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="hist-title">
+      <h2 id="hist-title">🕘 변경 이력</h2>
+      <p class="hint" id="hist-sub"></p>
+      <div id="hist-body"></div>
+      <div class="actions"><button type="button" class="light" id="hist-close">닫기</button></div>
     </div>
   </div>
 
@@ -875,9 +910,18 @@
     }
 
     /* ---------- 학생: 오늘 화면 ---------- */
-    function loadHome() {
-      call('getHome', [state.token], function (h) {
-        $('student-date').textContent = '오늘은 ' + dateText(h.date, h.weekdayName);
+    function loadHome(date) {
+      call('getHome', [state.token, date || ''], function (h) {
+        home.date = h.date;
+        home.today = h.today;
+        home.isToday = h.isToday;
+        $('home-tt-title').textContent = h.isToday ? '📅 오늘의 시간표' : '📅 ' + dateText(h.date, h.weekdayName) + ' 시간표';
+        $('student-date').textContent = '오늘은 ' + dateText(h.today, h.isToday ? h.weekdayName : '');
+        $('d-pick').value = h.date;
+        $('d-pick').max = h.today;
+        $('d-next').disabled = h.isToday;
+        $('d-pastnote').classList.toggle('hidden', h.isToday);
+        $('d-pasttext').textContent = '📖 ' + dateText(h.date, h.weekdayName) + ' 기록이에요. 고치거나 빠진 기록을 채울 수 있어요.';
 
         // 알림
         var nb = $('home-notices');
@@ -895,10 +939,82 @@
         home.periods = h.periods.filter(function (p) { return p.subject; });
         home.records = h.records || {};
         renderPeriods();
+        window.scrollTo(0, 0);
         renderMorning(h.morning);
         renderReflection(h.reflection);
       });
     }
+
+    /* ---------- 학생: 날짜 옮기기 ---------- */
+    $('d-prev').addEventListener('click', function () { loadHome(shiftDate(home.date, -1)); });
+    $('d-next').addEventListener('click', function () {
+      var d = shiftDate(home.date, 1);
+      loadHome(d > home.today ? home.today : d);
+    });
+    $('d-today').addEventListener('click', function () { loadHome(''); });
+    $('d-pick').addEventListener('change', function () {
+      var d = this.value;
+      if (!d) return;
+      loadHome(d > home.today ? home.today : d);
+    });
+    function shiftDate(d, n) {
+      var p = d.split('-').map(Number);
+      var x = new Date(p[0], p[1] - 1, p[2] + n);
+      return x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2);
+    }
+
+    /* ---------- 변경 이력 보기 ---------- */
+    var FIELD_NAMES = { learned: '배운 것 한 줄', understanding: '이해도', mood: '기분', goal: '하루를 시작하며', content: '하루를 마치며' };
+    var EMOJI_FIELDS = { understanding: true, mood: true };
+    function timeText(t) {
+      var p = String(t).split(' ');
+      return dateText(p[0]) + ' ' + (p[1] || '').slice(0, 5);
+    }
+    /** 이력 팝업 열기. studentNumber는 선생님 화면에서만 쓴다 */
+    function openHistory(type, date, period, title, studentNumber) {
+      call('getRecordHistory', [state.token, type, date, period || '', studentNumber || ''], function (h) {
+        $('hist-title').textContent = '🕘 ' + title + ' 변경 이력';
+        $('hist-sub').textContent = h.exists ? '처음 쓴 때: ' + timeText(h.createdAt) : '';
+        var body = $('hist-body');
+        body.innerHTML = '';
+        if (!h.exists || !h.revisions.length) {
+          body.innerHTML = '<p class="placeholder">아직 고친 적이 없어요.</p>';
+        } else {
+          // 이모지 흐름 (예: 😵 → 😐 → 😀)
+          var key = type === 'period' ? 'understanding' : (type === 'morning' ? 'mood' : '');
+          if (key) {
+            var flow = [];
+            h.revisions.forEach(function (v) {
+              if (v.field !== key) return;
+              if (!flow.length) flow.push(v.oldValue);
+              flow.push(v.newValue);
+            });
+            if (flow.length) {
+              body.innerHTML = '<p class="hint" style="margin:0">' + FIELD_NAMES[key] + ' 변화</p><div class="timeline">' +
+                flow.map(esc).join('<span class="arrow">→</span>') + '</div>';
+            }
+          }
+          h.revisions.slice().reverse().forEach(function (v) {
+            var div = document.createElement('div');
+            div.className = 'hist-item';
+            var change = EMOJI_FIELDS[v.field]
+              ? esc(v.oldValue) + ' → ' + esc(v.newValue)
+              : '<span class="old">' + (v.oldValue ? esc(v.oldValue) : '(빈칸)') + '</span>\n→ ' + (v.newValue ? esc(v.newValue) : '(빈칸)');
+            div.innerHTML = '<div class="when">' + timeText(v.at) + ' · ' + (FIELD_NAMES[v.field] || v.field) + '</div>' +
+              '<div class="what' + (EMOJI_FIELDS[v.field] ? ' emo' : '') + '">' + change + '</div>';
+            body.appendChild(div);
+          });
+        }
+        $('hist-bg').classList.remove('hidden');
+      });
+    }
+    $('hist-close').addEventListener('click', function () { $('hist-bg').classList.add('hidden'); });
+    $('hist-bg').addEventListener('click', function (e) { if (e.target === this) this.classList.add('hidden'); });
+    $('m-hist').addEventListener('click', function () { openHistory('morning', home.date, 0, '하루를 시작하며'); });
+    $('r-hist').addEventListener('click', function () { openHistory('reflection', home.date, 0, '하루를 마치며'); });
+    $('rec-hist').addEventListener('click', function () {
+      openHistory('period', home.date, rec.period, rec.period + '교시');
+    });
 
     /* ---------- 학생: 하루를 시작하며 · 하루를 마치며 ---------- */
     var mood = '';
@@ -911,6 +1027,7 @@
       mood = r.mood;
       paintMoods();
       $('m-saved').classList.toggle('hidden', !m.record);
+      $('m-hist').classList.toggle('hidden', !(m.record && m.record.revCount));
       setMsg($('m-msg'));
     }
     function paintMoods() {
@@ -923,9 +1040,10 @@
     });
     $('m-text').addEventListener('input', function () { $('m-count').textContent = this.value.length; setMsg($('m-msg')); });
     $('m-save').addEventListener('click', function () {
-      if (!mood) return setMsg($('m-msg'), 'err', '오늘 기분 이모지를 골라 주세요.');
-      call('saveMorning', [state.token, mood, $('m-text').value], function () {
+      if (!mood) return setMsg($('m-msg'), 'err', '기분 이모지를 골라 주세요.');
+      call('saveMorning', [state.token, mood, $('m-text').value, home.date], function (r) {
         $('m-saved').classList.remove('hidden');
+        $('m-hist').classList.toggle('hidden', !r.record.revCount);
         setMsg($('m-msg'), 'ok', '저장했어요 ✅');
       }, function (m) { setMsg($('m-msg'), 'err', m); });
     });
@@ -936,19 +1054,21 @@
       $('r-text').value = c;
       $('r-count').textContent = c.length;
       $('r-saved').classList.toggle('hidden', !rf.record);
+      $('r-hist').classList.toggle('hidden', !(rf.record && rf.record.revCount));
       setMsg($('r-msg'));
     }
     $('r-text').addEventListener('input', function () { $('r-count').textContent = this.value.length; setMsg($('r-msg')); });
     $('r-save').addEventListener('click', function () {
       if (!$('r-text').value.trim()) return setMsg($('r-msg'), 'err', '하루를 마치며 하고 싶은 말을 적어 주세요.');
-      call('saveReflection', [state.token, $('r-text').value], function () {
+      call('saveReflection', [state.token, $('r-text').value, home.date], function (r) {
         $('r-saved').classList.remove('hidden');
-        setMsg($('r-msg'), 'ok', '저장했어요 ✅ 오늘 하루도 수고했어요!');
+        $('r-hist').classList.toggle('hidden', !r.record.revCount);
+        setMsg($('r-msg'), 'ok', home.isToday ? '저장했어요 ✅ 오늘 하루도 수고했어요!' : '저장했어요 ✅');
       }, function (m) { setMsg($('r-msg'), 'err', m); });
     });
 
     /* ---------- 학생: 교시 기록 ---------- */
-    var home = { periods: [], records: {} };
+    var home = { date: '', today: '', isToday: true, periods: [], records: {} };
     var rec = { period: 0, understanding: '' };
 
     function renderPeriods() {
@@ -967,12 +1087,13 @@
         b.addEventListener('click', function () { openRecord(p); });
         pb.appendChild(b);
       });
-      if (!home.periods.length) pb.innerHTML = '<p class="placeholder">오늘은 수업이 없어요 🎈</p>';
+      if (!home.periods.length) pb.innerHTML = '<p class="placeholder">' + (home.isToday ? '오늘은' : '이날은') + ' 수업이 없어요 🎈</p>';
       var pg = $('home-progress');
       pg.classList.toggle('hidden', !home.periods.length);
+      var dayWord = home.isToday ? '오늘' : '이날';
       pg.textContent = done === home.periods.length
-        ? '🎉 오늘 교시 기록을 모두 했어요! (' + done + '/' + done + ')'
-        : '오늘 기록 ' + done + ' / ' + home.periods.length;
+        ? '🎉 ' + dayWord + ' 교시 기록을 모두 했어요! (' + done + '/' + done + ')'
+        : dayWord + ' 기록 ' + done + ' / ' + home.periods.length;
     }
 
     function openRecord(p) {
@@ -982,6 +1103,7 @@
       $('rec-no').textContent = p.period + '교시';
       $('rec-subject').textContent = p.subject;
       $('rec-learned').value = r.learned;
+      $('rec-hist').classList.toggle('hidden', !r.revCount);
       $('rec-count').textContent = r.learned.length;
       paintEmojis();
       setMsg($('rec-msg'));
@@ -1015,7 +1137,7 @@
       if (!learned) return setMsg($('rec-msg'), 'err', '배운 것을 한 줄 적어 주세요.');
       if (!rec.understanding) return setMsg($('rec-msg'), 'err', '이해도 이모지를 골라 주세요.');
       var period = rec.period;
-      call('savePeriodRecord', [state.token, period, learned, rec.understanding], function (r) {
+      call('savePeriodRecord', [state.token, period, learned, rec.understanding, home.date], function (r) {
         home.records[period] = r.record;
         renderPeriods();
         setMsg($('rec-msg'), 'ok', '저장했어요 ✅');
