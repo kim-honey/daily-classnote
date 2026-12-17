@@ -1,0 +1,521 @@
+/** @OnlyCurrentDoc */
+// ↑ 이 줄이 있으면 권한이 "이 시트 하나"로만 좁혀진다. 지우지 말 것.
+
+/**
+ * 하루 기록장 - Apps Script 버전
+ * 2단계: 로그인 (처음 학급 설정, 교사·학생 로그인, 학생 명단 붙여넣기, 첫 로그인 때 이름·비밀번호 정하기)
+ *
+ * 이 스크립트는 구글 시트에 붙어 있는(시트 메뉴 > 확장 프로그램 > Apps Script) 스크립트다.
+ * 데이터는 모두 이 시트의 탭에 저장된다. 시트 파일은 절대 학생에게 공유하지 않는다.
+ *
+ * [보안 규칙]
+ * - 화면(학생 브라우저)은 이름이 _ 로 끝나지 않는 함수를 모두 부를 수 있다.
+ *   그래서 공개 함수는 맨 앞에서 반드시 로그인(토큰)과 역할을 확인한다.
+ * - 이름이 _ 로 끝나는 함수는 화면에서 부를 수 없는 내부용 함수다.
+ */
+
+var APP_NAME = '하루 기록장';
+var TZ = 'Asia/Seoul';
+var SESSION_SECONDS = 6 * 60 * 60; // 로그인 유지 시간: 6시간 (구글 캐시 최대값)
+var MAX_FAILS = 5;                  // 비밀번호를 이만큼 틀리면
+var LOCK_SECONDS = 5 * 60;          // 5분 동안 로그인 잠금
+var HASH_ROUNDS = 200;              // 비밀번호 암호화 반복 횟수
+var INITIAL_PASSWORD = '1234';      // 학생 처음 비밀번호 (초기화할 때도 이것)
+
+/** 탭 이름과 첫 줄(머리글). PRD 7장 + 16장 보완 기준. */
+var SHEETS = {
+  classes:           ['class_code', 'class_name', 'semester', 'created_at'],
+  // nickname = 학생이 첫 로그인 때 정한 이름(실명 또는 별명). real_name = 교사가 넣은 실명, 교사만 봄
+  users:             ['user_id', 'role', 'class_code', 'number', 'nickname',
+                      'password_hash', 'salt', 'must_change_password', 'created_at', 'updated_at',
+                      'real_name'],
+  timetable_default: ['class_code', 'weekday', 'period', 'subject'],
+  timetable_override:['class_code', 'date', 'period', 'subject'],
+  notices:           ['notice_id', 'class_code', 'date', 'content', 'created_at'],
+  // kind: morning(아침 안내) / reflection(하루 끝 안내) / activity(아침활동 지정). date 빈칸 = 기본값
+  prompt_settings:   ['class_code', 'kind', 'date', 'text'],
+  morning_records:   ['record_id', 'student_id', 'date', 'activity', 'activity_note',
+                      'goal', 'mood', 'created_at', 'updated_at'],
+  period_records:    ['record_id', 'student_id', 'date', 'period', 'subject',
+                      'learned', 'understanding', 'created_at', 'updated_at'],
+  reflections:       ['record_id', 'student_id', 'date', 'content', 'created_at', 'updated_at'],
+  record_revisions:  ['revision_id', 'target_type', 'target_id', 'field',
+                      'old_value', 'new_value', 'edited_by', 'edited_at'],
+  teacher_notes:     ['note_id', 'teacher_id', 'student_id', 'date', 'content', 'created_at', 'updated_at'],
+  attendance:        ['student_id', 'date', 'status', 'memo', 'updated_at']
+};
+
+/** 기본 안내 문구 (PRD 5-3, 16장) */
+var DEFAULT_PROMPTS = [
+  ['', 'morning',    '', '오늘의 목표를 한 줄로 적어 볼까요?'],
+  ['', 'reflection', '', '오늘 하루를 돌아보며 쓰고 싶은 말을 자유롭게 적어 보세요.'],
+  ['', 'activity',   '', '독서']
+];
+
+
+/* =====================================================================
+ * 1. 웹앱 입구
+ * ===================================================================== */
+
+/** 웹앱 주소로 들어오면 화면을 보여 준다. */
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle(APP_NAME)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/**
+ * [선생님이 편집기에서 실행] 필요한 탭을 모두 만들고 머리글을 넣는다.
+ * 코드가 바뀌어 새 칸(열)이 생기면, 다시 실행해서 빠진 칸을 오른쪽 끝에 추가한다.
+ * 이미 있는 탭·데이터는 지우지 않으므로 여러 번 실행해도 안전하다.
+ */
+function setupSheets() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var created = [];
+  var added = [];
+
+  Object.keys(SHEETS).forEach(function (name) {
+    var headers = SHEETS[name];
+    var sheet = ss.getSheetByName(name);
+    if (!sheet) {
+      sheet = ss.insertSheet(name);
+      created.push(name);
+    }
+    var lastCol = sheet.getLastColumn();
+    var current = lastCol ? sheet.getRange(1, 1, 1, lastCol).getValues()[0] : [];
+    // 머리글은 앞에서부터 같은 순서여야 한다. 빠진 뒤쪽 칸만 추가한다.
+    for (var c = 0; c < headers.length; c++) {
+      if (current[c] && current[c] !== headers[c]) {
+        throw new Error(name + ' 탭의 ' + (c + 1) + '번째 칸 이름이 "' + headers[c] + '"이어야 하는데 "' + current[c] + '"예요.');
+      }
+    }
+    if (current.length < headers.length) {
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+      sheet.setFrozenRows(1);
+      sheet.getRange(1, 1, sheet.getMaxRows(), headers.length).setNumberFormat('@');
+      if (current.length) added.push(name + '(' + headers.slice(current.length).join(', ') + ')');
+    }
+  });
+
+  var prompts = ss.getSheetByName('prompt_settings');
+  if (prompts.getLastRow() === 1) {
+    prompts.getRange(2, 1, DEFAULT_PROMPTS.length, 4).setValues(DEFAULT_PROMPTS);
+  }
+
+  ['시트1', 'Sheet1'].forEach(function (name) {
+    var s = ss.getSheetByName(name);
+    if (s && s.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s);
+  });
+
+  Logger.log(created.length ? '새로 만든 탭: ' + created.join(', ') : '모든 탭이 이미 있습니다.');
+  if (added.length) Logger.log('새로 추가한 칸: ' + added.join(' / '));
+  Logger.log('준비 완료!');
+}
+
+/** 탭과 머리글(칸)이 코드와 맞는지 확인. 빠진 게 있으면 그 이름 목록을 돌려준다. */
+function missingSheets_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  return Object.keys(SHEETS).filter(function (name) {
+    var sheet = ss.getSheetByName(name);
+    if (!sheet) return true;
+    return sheet.getLastColumn() < SHEETS[name].length;
+  });
+}
+
+
+/* =====================================================================
+ * 2. 화면에서 부르는 함수 - 로그인 전
+ * ===================================================================== */
+
+/** 첫 화면이 열릴 때: 시트 준비 여부, 처음 설정이 필요한지 알려 준다. */
+function getAppState() {
+  var missing = missingSheets_();
+  return {
+    appName: APP_NAME,
+    sheetsReady: missing.length === 0,
+    needsSetup: missing.length === 0 && !findTeacher_()
+  };
+}
+
+/**
+ * 처음 한 번: 학급과 선생님 계정을 만든다.
+ * 선생님 계정이 이미 있으면 거절한다 (다른 사람이 나중에 다시 부를 수 없음).
+ */
+function setupClass(form) {
+  return withLock_(function () {
+    if (findTeacher_()) throw new Error('이미 학급 설정이 끝났어요. 로그인해 주세요.');
+
+    var className = clean_(form.className);
+    var classCode = clean_(form.classCode).toLowerCase();
+    var semester  = clean_(form.semester);
+    var teacherId = clean_(form.teacherId).toLowerCase();
+    var password  = String(form.password || '');
+
+    if (!className) throw new Error('학급 이름을 적어 주세요.');
+    if (!/^[a-z0-9]{3,12}$/.test(classCode)) throw new Error('학급 코드는 영어 소문자·숫자 3~12자로 적어 주세요.');
+    if (!semester) throw new Error('학기를 적어 주세요.');
+    if (!/^[a-z0-9_]{3,20}$/.test(teacherId)) throw new Error('선생님 아이디는 영어 소문자·숫자 3~20자로 적어 주세요.');
+    if (password.length < 8) throw new Error('선생님 비밀번호는 8자 이상으로 정해 주세요.');
+
+    var now = now_();
+    appendRow_('classes', { class_code: classCode, class_name: className, semester: semester, created_at: now });
+
+    var salt = newSalt_();
+    var teacher = {
+      user_id: teacherId, role: 'teacher', class_code: classCode, number: '', nickname: '선생님',
+      password_hash: hash_(password, salt), salt: salt, must_change_password: 'N',
+      created_at: now, updated_at: now
+    };
+    appendRow_('users', teacher);
+
+    // 학급 코드를 안내 문구 기본값에도 채워 둔다
+    fillPromptClassCode_(classCode);
+
+    return startSession_(teacher);
+  });
+}
+
+/**
+ * 로그인.
+ * 학생: { type:'student', classCode, number, password }
+ * 교사: { type:'teacher', teacherId, password }
+ */
+function login(form) {
+  var type = form.type === 'teacher' ? 'teacher' : 'student';
+  var password = String(form.password || '');
+  var user, lockKey;
+
+  if (type === 'student') {
+    var classCode = clean_(form.classCode).toLowerCase();
+    var number = toNumber_(form.number);
+    if (!classCode || !number) throw new Error('학급 코드와 번호를 적어 주세요.');
+    lockKey = 'fail_s_' + classCode + '_' + number;
+    user = findUser_(function (u) {
+      return u.role === 'student' && u.class_code === classCode && Number(u.number) === number;
+    });
+  } else {
+    var teacherId = clean_(form.teacherId).toLowerCase();
+    if (!teacherId) throw new Error('아이디를 적어 주세요.');
+    lockKey = 'fail_t_' + teacherId;
+    user = findUser_(function (u) { return u.role === 'teacher' && u.user_id === teacherId; });
+  }
+
+  var cache = CacheService.getScriptCache();
+  var fails = Number(cache.get(lockKey) || 0);
+  if (fails >= MAX_FAILS) {
+    throw new Error('비밀번호를 여러 번 틀렸어요. 5분 뒤에 다시 해 보세요.');
+  }
+
+  if (!user || hash_(password, user.salt) !== user.password_hash) {
+    cache.put(lockKey, String(fails + 1), LOCK_SECONDS);
+    var left = MAX_FAILS - fails - 1;
+    throw new Error(type === 'student'
+      ? '학급 코드, 번호, 비밀번호를 다시 확인해 주세요.' + (left > 0 ? ' (남은 기회 ' + left + '번)' : '')
+      : '아이디나 비밀번호가 맞지 않아요.' + (left > 0 ? ' (남은 기회 ' + left + '번)' : ''));
+  }
+
+  cache.remove(lockKey);
+  return startSession_(user);
+}
+
+
+/* =====================================================================
+ * 3. 화면에서 부르는 함수 - 로그인 후 (모두 token 확인)
+ * ===================================================================== */
+
+/** 새로고침했을 때 로그인 상태 이어 가기 */
+function getMe(token) {
+  var me = requireUser_(token, null, true);
+  return publicUser_(me);
+}
+
+function logout(token) {
+  if (token) CacheService.getScriptCache().remove('sess_' + token);
+  return true;
+}
+
+/**
+ * 학생 첫 로그인 마무리: 친구들에게 보일 이름(실명 또는 별명)과 새 비밀번호를 정한다.
+ * 비밀번호를 초기화한 뒤 다시 들어올 때도 이 화면을 거친다 (이름은 그대로 두거나 바꿀 수 있음).
+ */
+function finishFirstLogin(token, nickname, newPassword) {
+  var me = requireUser_(token, 'student', true);
+  if (me.must_change_password !== 'Y') throw new Error('이미 처음 설정을 마쳤어요.');
+  nickname = clean_(nickname);
+  if (!nickname) throw new Error('친구들에게 보일 이름을 적어 주세요.');
+  if (nickname.length > 10) throw new Error('이름은 10자까지 쓸 수 있어요.');
+  checkNewPassword_(me, newPassword);
+
+  return withLock_(function () {
+    var salt = newSalt_();
+    updateRow_('users', me._row, {
+      nickname: nickname, password_hash: hash_(String(newPassword), salt), salt: salt,
+      must_change_password: 'N', updated_at: now_()
+    });
+    me.nickname = nickname;
+    me.must_change_password = 'N';
+    return publicUser_(me);
+  });
+}
+
+/** 비밀번호 바꾸기 (지금 비밀번호 확인 필요). 나중에 '내 정보' 화면에서 쓴다. */
+function changePassword(token, currentPassword, newPassword) {
+  var me = requireUser_(token, null);
+  if (hash_(String(currentPassword || ''), me.salt) !== me.password_hash) {
+    throw new Error('지금 비밀번호가 맞지 않아요.');
+  }
+  checkNewPassword_(me, newPassword);
+
+  return withLock_(function () {
+    var salt = newSalt_();
+    updateRow_('users', me._row, {
+      password_hash: hash_(String(newPassword), salt), salt: salt, updated_at: now_()
+    });
+    return publicUser_(me);
+  });
+}
+
+
+/* ----- 교사 전용 ----- */
+
+/** 우리 반 학생 목록 (실명은 교사에게만 보냄) */
+function listStudents(token) {
+  var teacher = requireUser_(token, 'teacher');
+  return readAll_('users')
+    .filter(function (u) { return u.role === 'student' && u.class_code === teacher.class_code; })
+    .sort(function (a, b) { return Number(a.number) - Number(b.number); })
+    .map(function (u) {
+      return {
+        number: Number(u.number), realName: u.real_name, nickname: u.nickname,
+        firstLogin: u.must_change_password === 'Y'
+      };
+    });
+}
+
+/**
+ * 학생 명단 저장: [{number, realName}, ...]
+ * - 없는 번호는 새 계정을 만든다 (처음 비밀번호 1234, 첫 로그인 때 바꿈)
+ * - 있는 번호는 실명만 고친다 (비밀번호·학생이 정한 이름은 그대로)
+ */
+function saveRoster(token, list) {
+  var teacher = requireUser_(token, 'teacher');
+  if (!list || !list.length) throw new Error('붙여 넣은 명단이 없어요.');
+  if (list.length > 50) throw new Error('한 번에 50명까지 넣을 수 있어요.');
+
+  var seen = {};
+  var clean = list.map(function (item) {
+    var n = toNumber_(item.number);
+    if (!n || n > 50) throw new Error('번호는 1~50 사이여야 해요: ' + item.number);
+    if (seen[n]) throw new Error(n + '번이 두 번 들어 있어요.');
+    seen[n] = true;
+    var name = clean_(item.realName);
+    if (name.length > 20) throw new Error(n + '번 이름이 너무 길어요.');
+    return { number: n, realName: name };
+  });
+
+  return withLock_(function () {
+    var byNumber = {};
+    readAll_('users').forEach(function (u) {
+      if (u.role === 'student' && u.class_code === teacher.class_code) byNumber[Number(u.number)] = u;
+    });
+
+    var now = now_();
+    var rows = [];
+    var updated = 0;
+    clean.forEach(function (item) {
+      var u = byNumber[item.number];
+      if (u) {
+        if (item.realName && item.realName !== u.real_name) {
+          updateRow_('users', u._row, { real_name: item.realName, updated_at: now });
+          updated++;
+        }
+        return;
+      }
+      var salt = newSalt_();
+      rows.push({
+        user_id: teacher.class_code + '-' + item.number, role: 'student', class_code: teacher.class_code,
+        number: item.number, nickname: '', real_name: item.realName,
+        password_hash: hash_(INITIAL_PASSWORD, salt), salt: salt,
+        must_change_password: 'Y', created_at: now, updated_at: now
+      });
+    });
+    appendRows_('users', rows);
+    return { created: rows.length, updated: updated, initialPassword: INITIAL_PASSWORD };
+  });
+}
+
+/** 학생 비밀번호 초기화: 처음 비밀번호(1234)로 되돌리고, 다음 로그인 때 다시 정하게 한다. */
+function resetStudentPassword(token, number) {
+  var teacher = requireUser_(token, 'teacher');
+  number = toNumber_(number);
+
+  return withLock_(function () {
+    var student = findUser_(function (u) {
+      return u.role === 'student' && u.class_code === teacher.class_code && Number(u.number) === number;
+    });
+    if (!student) throw new Error(number + '번 학생이 없어요.');
+
+    var salt = newSalt_();
+    updateRow_('users', student._row, {
+      password_hash: hash_(INITIAL_PASSWORD, salt), salt: salt, must_change_password: 'Y', updated_at: now_()
+    });
+    CacheService.getScriptCache().remove('fail_s_' + teacher.class_code + '_' + number);
+    return { number: number, password: INITIAL_PASSWORD };
+  });
+}
+
+
+/* =====================================================================
+ * 4. 내부용 함수 (이름이 _ 로 끝남 → 화면에서 부를 수 없음)
+ * ===================================================================== */
+
+function startSession_(user) {
+  var token = Utilities.getUuid() + Utilities.getUuid();
+  CacheService.getScriptCache().put('sess_' + token, user.user_id, SESSION_SECONDS);
+  return { token: token, user: publicUser_(user) };
+}
+
+/**
+ * 토큰으로 로그인한 사람을 찾는다.
+ * role: 'teacher' / 'student' / null(누구나)
+ * allowMustChange: 첫 로그인 비밀번호를 아직 안 바꿨어도 허용할지
+ */
+function requireUser_(token, role, allowMustChange) {
+  if (!token) throw new Error('LOGIN_EXPIRED');
+  var cache = CacheService.getScriptCache();
+  var userId = cache.get('sess_' + token);
+  if (!userId) throw new Error('LOGIN_EXPIRED');
+
+  var user = findUser_(function (u) { return u.user_id === userId; });
+  if (!user) throw new Error('LOGIN_EXPIRED');
+  if (role && user.role !== role) throw new Error('이 기능은 사용할 수 없어요.');
+  if (!allowMustChange && user.must_change_password === 'Y') throw new Error('MUST_CHANGE');
+
+  cache.put('sess_' + token, userId, SESSION_SECONDS); // 쓰는 동안 로그인 시간 연장
+  return user;
+}
+
+/** 화면에 보내도 되는 정보만 골라서 보낸다 (비밀번호 관련 칸은 절대 보내지 않음) */
+function publicUser_(u) {
+  var cls = readAll_('classes').filter(function (c) { return c.class_code === u.class_code; })[0];
+  return {
+    role: u.role,
+    classCode: u.class_code,
+    className: cls ? cls.class_name : '',
+    number: u.number ? Number(u.number) : null,
+    nickname: u.nickname,
+    displayName: u.role === 'teacher' ? '선생님' : (u.nickname || (u.number + '번')),
+    mustChange: u.must_change_password === 'Y'
+  };
+}
+
+function findTeacher_() {
+  return findUser_(function (u) { return u.role === 'teacher'; });
+}
+
+function findUser_(test) {
+  return readAll_('users').filter(test)[0] || null;
+}
+
+function fillPromptClassCode_(classCode) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('prompt_settings');
+  var last = sh.getLastRow();
+  if (last < 2) return;
+  var range = sh.getRange(2, 1, last - 1, 1);
+  var values = range.getValues().map(function (r) { return [r[0] === '' ? classCode : r[0]]; });
+  range.setNumberFormat('@').setValues(values);
+}
+
+/** 탭 전체를 읽어 {머리글: 값} 목록으로 돌려준다. _row = 시트의 실제 줄 번호 */
+function readAll_(name) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  var values = sh.getDataRange().getValues();
+  var headers = SHEETS[name];
+  var list = [];
+  for (var i = 1; i < values.length; i++) {
+    var obj = { _row: i + 1 };
+    headers.forEach(function (h, c) {
+      var v = values[i][c];
+      if (v instanceof Date) v = Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+      obj[h] = v === null || v === undefined ? '' : String(v);
+    });
+    list.push(obj);
+  }
+  return list;
+}
+
+/** 여러 줄 추가. 모든 값을 글자로 저장 (날짜·번호 자동 변환 방지) */
+function appendRows_(name, objs) {
+  if (!objs.length) return;
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  var headers = SHEETS[name];
+  var values = objs.map(function (o) {
+    return headers.map(function (h) { return o[h] === null || o[h] === undefined ? '' : String(o[h]); });
+  });
+  sh.getRange(sh.getLastRow() + 1, 1, values.length, headers.length).setNumberFormat('@').setValues(values);
+}
+
+function appendRow_(name, obj) {
+  appendRows_(name, [obj]);
+}
+
+/** 한 줄에서 바뀐 칸만 고친다 */
+function updateRow_(name, rowNumber, changes) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  var headers = SHEETS[name];
+  var range = sh.getRange(rowNumber, 1, 1, headers.length);
+  var row = range.getValues()[0];
+  headers.forEach(function (h, c) {
+    if (changes.hasOwnProperty(h)) row[c] = String(changes[h]);
+  });
+  range.setNumberFormat('@').setValues([row]);
+}
+
+/** 동시에 여러 명이 저장해도 섞이지 않게 한 번에 한 명씩 처리 */
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('사람이 많아서 잠시 기다려야 해요. 다시 눌러 주세요.');
+  try {
+    var result = fn();
+    SpreadsheetApp.flush();
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** 비밀번호 암호화: 소금(salt)을 섞어 SHA-256을 여러 번 반복 */
+function hash_(password, salt) {
+  var h = salt;
+  for (var i = 0; i < HASH_ROUNDS; i++) {
+    var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + ':' + password, Utilities.Charset.UTF_8);
+    h = Utilities.base64Encode(bytes);
+  }
+  return h;
+}
+
+function newSalt_() {
+  return Utilities.getUuid().replace(/-/g, '');
+}
+
+/** 새 비밀번호 규칙: 학생 4자 이상, 교사 8자 이상, 1234·지금 비밀번호와 달라야 함 */
+function checkNewPassword_(me, newPassword) {
+  newPassword = String(newPassword || '');
+  var min = me.role === 'teacher' ? 8 : 4;
+  if (newPassword.length < min) throw new Error('새 비밀번호는 ' + min + '자 이상으로 정해 주세요.');
+  if (newPassword === INITIAL_PASSWORD) throw new Error('1234는 쓸 수 없어요. 나만 아는 비밀번호로 정해 주세요.');
+  if (hash_(newPassword, me.salt) === me.password_hash) throw new Error('지금 비밀번호와 다른 비밀번호로 정해 주세요.');
+}
+
+function now_() {
+  return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+}
+
+function clean_(v) {
+  return String(v === null || v === undefined ? '' : v).trim();
+}
+
+function toNumber_(v) {
+  var n = parseInt(v, 10);
+  return isNaN(n) || n < 1 ? 0 : n;
+}

@@ -1,0 +1,9 @@
+# 브라우저 자동화 도구가 남기는 기록
+.playwright-mcp/
+
+# Claude Code 개인 설정
+.claude/settings.local.json
+
+# 윈도우가 만드는 파일
+Thumbs.db
+desktop.ini
