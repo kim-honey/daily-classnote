@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 하루 기록장 파비콘: 주황 바탕 위 공책 + 새싹 -->
+  <rect width="512" height="512" rx="112" fill="#f0a030"/>
+  <!-- 공책 -->
+  <rect x="128" y="88" width="272" height="344" rx="36" fill="#fffaf0"/>
+  <!-- 스프링 -->
+  <g fill="#c9781a">
+    <rect x="102" y="140" width="62" height="28" rx="14"/>
+    <rect x="102" y="232" width="62" height="28" rx="14"/>
+    <rect x="102" y="324" width="62" height="28" rx="14"/>
+  </g>
+  <!-- 줄 -->
+  <g stroke="#e8d9bf" stroke-width="20" stroke-linecap="round">
+    <line x1="206" y1="330" x2="352" y2="330"/>
+    <line x1="206" y1="378" x2="312" y2="378"/>
+  </g>
+  <!-- 새싹 (스스로 자라는 기록) -->
+  <path d="M276 292 C276 250 276 228 276 206" stroke="#3f9a52" stroke-width="22" stroke-linecap="round" fill="none"/>
+  <path d="M276 222 C232 222 204 196 200 152 C244 150 274 176 276 222 Z" fill="#5cb85c"/>
+  <path d="M276 206 C282 160 314 132 360 134 C360 182 326 208 276 206 Z" fill="#4caf50"/>
+</svg>

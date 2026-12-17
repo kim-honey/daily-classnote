@@ -72,7 +72,38 @@
       background: #fff; padding: 12px 0; margin-top: 4px;
       border-top: 1px solid #eee;
     }
-    #grid-summary { color: #b06a00; font-weight: 700; }
+    #grid-summary, #tt-summary { color: #b06a00; font-weight: 700; }
+
+    /* 선생님 탭 */
+    .ttabs { margin-bottom: 16px; }
+    .ttabs button { font-size: 16px; padding: 12px 8px; }
+    table.grid.tt { min-width: 520px; }
+    table.grid.tt td input { text-align: center; }
+    table.grid.day { min-width: 0; }
+    table.grid td.changed input { background: #fffbea; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      background: #f1ece4; color: #5b4a33; border-radius: 20px; padding: 6px 14px;
+      font-size: 15px; font-weight: 600; cursor: pointer; border: none;
+    }
+
+    /* 학생 오늘 화면 */
+    .period {
+      display: flex; align-items: center; gap: 14px; width: 100%;
+      background: #fffdf9; border: 2px solid #efe6d6; border-radius: 16px;
+      padding: 14px 16px; margin-bottom: 10px; font-size: 19px; color: #2b2b2b;
+      text-align: left; font-weight: 600;
+    }
+    .period .no {
+      flex: 0 0 auto; background: #f0a030; color: #fff; border-radius: 10px;
+      padding: 4px 10px; font-size: 15px; font-weight: 700;
+    }
+    .period:disabled { opacity: 1; cursor: default; }
+    .notice { padding: 12px 14px; border-radius: 12px; background: #fff7e0; margin-bottom: 8px; white-space: pre-wrap; }
+    .notice.old { background: #f6f3ee; color: #666; font-size: 15px; }
+    .notice .when { display: block; font-size: 13px; color: #a07a30; font-weight: 700; margin-bottom: 4px; }
+    .notice-row { display: flex; gap: 10px; align-items: flex-start; }
+    .notice-row .notice { flex: 1; }
     input:focus, textarea:focus { outline: none; border-color: #f0a030; }
     button {
       font-size: 18px;
@@ -204,27 +235,104 @@
     </div>
   </section>
 
-  <!-- 학생 첫 화면 (3단계에서 채움) -->
+  <!-- 학생 첫 화면: 오늘 -->
   <section id="s-student" class="wrap hidden">
     <div class="topbar">
       <span class="who" id="student-who"></span>
       <button class="light small" data-logout>나가기</button>
     </div>
     <div class="card center">
-      <div class="logo">🌱</div>
       <h1 id="student-hello"></h1>
-      <p class="sub" id="student-date"></p>
+      <p class="sub" id="student-date" style="margin:0"></p>
     </div>
-    <div class="card placeholder">📅 오늘의 시간표와 학급 알림이 여기에 나올 거예요.<br>(다음 단계에서 만들어요)</div>
+    <div class="card hidden" id="home-notices-card">
+      <h2>📢 학급 알림</h2>
+      <div id="home-notices"></div>
+    </div>
+    <div class="card">
+      <h2>📅 오늘의 시간표</h2>
+      <p id="home-override" class="tag hidden" style="display:inline-block;margin:0 0 12px">🔔 오늘은 시간표가 바뀌었어요</p>
+      <div id="home-periods"></div>
+      <p class="hint center" style="margin-top:12px">교시를 누르면 기록할 수 있어요 (다음 단계에서 만들어요)</p>
+    </div>
   </section>
 
-  <!-- 선생님 첫 화면 -->
+  <!-- 선생님 화면 -->
   <section id="s-teacher" class="wrap wide hidden">
     <div class="topbar">
       <span class="who" id="teacher-who"></span>
       <button class="light small" data-logout>나가기</button>
     </div>
 
+    <div class="tabs ttabs">
+      <button type="button" data-tab="tp-timetable" class="on">📅 시간표</button>
+      <button type="button" data-tab="tp-notices">📢 알림</button>
+      <button type="button" data-tab="tp-roster">📋 학생 명단</button>
+    </div>
+
+    <!-- 시간표 -->
+    <div id="tp-timetable" class="tpanel">
+      <div class="card">
+        <h2>기본 시간표 <span class="hint">한 학기 동안 요일마다 똑같이 쓰여요</span></h2>
+        <p class="hint">
+          칸에 바로 적거나, 학교 시간표(엑셀)를 복사해 <b>1교시 월요일 칸</b>을 누르고 <b>Ctrl + V</b> 하세요.
+          빈칸은 그 교시 수업이 없다는 뜻이에요. 다 적은 뒤 <b>저장</b>을 눌러 주세요.
+        </p>
+        <div class="grid-wrap">
+          <table class="grid tt">
+            <thead><tr><th class="c-num">교시</th><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th></tr></thead>
+            <tbody id="tt-body"></tbody>
+          </table>
+        </div>
+        <div class="row grid-actions">
+          <span class="hint" id="tt-summary" style="flex:1;text-align:right"></span>
+          <button type="button" id="btn-tt-save">저장</button>
+        </div>
+        <div class="msg" id="tt-msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>날짜별로 바꾸기 <span class="hint">행사, 교체 수업 등</span></h2>
+        <div class="row">
+          <input type="date" id="day-date" style="max-width:220px">
+          <span id="day-label" class="tag"></span>
+        </div>
+        <div class="grid-wrap">
+          <table class="grid day">
+            <thead><tr><th class="c-num">교시</th><th>과목 / 주제</th></tr></thead>
+            <tbody id="day-body"></tbody>
+          </table>
+        </div>
+        <p class="hint">빈칸은 그 교시 수업 없음. 과목 옆에 주제를 같이 적어도 돼요. (예: 국어 - 시 낭송)</p>
+        <div class="row">
+          <button type="button" id="btn-day-save">이 날만 바꾸기</button>
+          <button type="button" class="light" id="btn-day-clear">기본 시간표로 되돌리기</button>
+        </div>
+        <div class="msg" id="day-msg"></div>
+        <h3 style="margin:20px 0 8px">시간표가 바뀌는 날</h3>
+        <div id="override-list" class="chips"></div>
+      </div>
+    </div>
+
+    <!-- 알림 -->
+    <div id="tp-notices" class="tpanel hidden">
+      <div class="card">
+        <h2>알림 올리기</h2>
+        <label>학생에게 보일 날짜 <span class="hint">그 날부터 7일 동안 학생 첫 화면에 보여요</span></label>
+        <input type="date" id="notice-date" style="max-width:220px">
+        <label>내용</label>
+        <textarea id="notice-content" rows="3" maxlength="500" placeholder="예: 내일 준비물은 리코더예요."></textarea>
+        <button type="button" class="full" id="btn-notice-add">올리기</button>
+        <div class="msg" id="notice-msg"></div>
+      </div>
+      <div class="card">
+        <h2>올린 알림</h2>
+        <div id="notice-list"></div>
+      </div>
+    </div>
+
+    <!-- 학생 명단 -->
+    <div id="tp-roster" class="tpanel hidden">
     <div class="card">
       <h2>📋 우리 반 학생 명단</h2>
       <p class="hint">
@@ -247,6 +355,7 @@
         <button type="button" id="btn-grid-save">저장</button>
       </div>
       <div class="msg" id="roster-msg"></div>
+    </div>
     </div>
   </section>
 
@@ -349,16 +458,19 @@
     function showStudent() {
       var u = state.user;
       $('student-who').textContent = (u.className ? u.className + ' · ' : '') + u.displayName;
-      $('student-hello').textContent = u.displayName + ' 친구, 안녕하세요!';
+      $('student-hello').textContent = '🌱 ' + u.displayName + ' 친구, 안녕하세요!';
       $('student-date').textContent = '오늘은 ' + todayText();
       showScreen('s-student');
+      loadHome();
     }
 
     function showTeacher() {
       var u = state.user;
       $('teacher-who').textContent = (u.className || '') + ' 선생님 · 학급 코드 ' + u.classCode;
       showScreen('s-teacher');
-      loadStudents();
+      var tab = 'tp-timetable';
+      try { tab = localStorage.getItem(TAB_KEY) || tab; } catch (e) {}
+      openTab($(tab) ? tab : 'tp-timetable');
     }
 
     /* ---------- 처음 학급 설정 ---------- */
@@ -606,6 +718,291 @@
         loadStudents();
       });
     }
+
+    /* ---------- 날짜 도우미 ---------- */
+    function localDate(d) {
+      d = d || new Date();
+      return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    }
+    function dateText(s, weekdayName) {
+      var p = s.split('-');
+      return Number(p[1]) + '월 ' + Number(p[2]) + '일' + (weekdayName ? ' ' + weekdayName + '요일' : '');
+    }
+
+    /* ---------- 학생: 오늘 화면 ---------- */
+    function loadHome() {
+      call('getHome', [state.token], function (h) {
+        $('student-date').textContent = '오늘은 ' + dateText(h.date, h.weekdayName);
+
+        // 알림
+        var nb = $('home-notices');
+        nb.innerHTML = '';
+        $('home-notices-card').classList.toggle('hidden', h.notices.length === 0);
+        h.notices.forEach(function (n) {
+          var div = document.createElement('div');
+          div.className = 'notice' + (n.isToday ? '' : ' old');
+          div.innerHTML = '<span class="when">' + (n.isToday ? '오늘' : dateText(n.date)) + '</span>' + esc(n.content);
+          nb.appendChild(div);
+        });
+
+        // 시간표
+        var pb = $('home-periods');
+        pb.innerHTML = '';
+        $('home-override').classList.toggle('hidden', !h.isOverride);
+        var any = false;
+        h.periods.forEach(function (p) {
+          if (!p.subject) return;
+          any = true;
+          var b = document.createElement('button');
+          b.className = 'period';
+          b.disabled = true; // 4단계에서 기록 팝업 연결
+          b.innerHTML = '<span class="no">' + p.period + '교시</span><span>' + esc(p.subject) + '</span>';
+          pb.appendChild(b);
+        });
+        if (!any) pb.innerHTML = '<p class="placeholder">오늘은 수업이 없어요 🎈</p>';
+      });
+    }
+
+    /* ---------- 선생님: 탭 ---------- */
+    var TAB_KEY = 'hk_teacher_tab';
+    function openTab(id) {
+      document.querySelectorAll('.ttabs button').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.tab === id);
+      });
+      document.querySelectorAll('.tpanel').forEach(function (p) {
+        p.classList.toggle('hidden', p.id !== id);
+      });
+      try { localStorage.setItem(TAB_KEY, id); } catch (e) {}
+      if (id === 'tp-timetable') loadTimetable();
+      if (id === 'tp-notices') loadNotices();
+      if (id === 'tp-roster') loadStudents();
+    }
+    document.querySelectorAll('.ttabs button').forEach(function (b) {
+      b.addEventListener('click', function () { openTab(b.dataset.tab); });
+    });
+
+    /* ---------- 엑셀처럼 붙여넣기 (여러 칸 표 공용) ---------- */
+    /**
+     * text를 줄·칸으로 나눠 startR, startC부터 채운다.
+     * put(r, c, value)는 칸이 있으면 값을 넣고 true를 돌려준다.
+     */
+    function pasteBlock(text, startR, startC, put) {
+      var lines = text.replace(/\r/g, '').split('\n');
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+      var rows = lines.map(function (l) { return l.split('\t'); });
+      // 머리글 줄(월 화 수 …)은 건너뛰고, 줄 맨 앞의 "1교시" 같은 칸은 뺀다
+      rows = rows.filter(function (cells) {
+        var filled = cells.map(function (c) { return c.trim(); }).filter(Boolean);
+        return !(filled.length && filled.every(function (c) { return /^(교시|[월화수목금토일](요일)?)$/.test(c); }));
+      }).map(function (cells) {
+        return /^\s*(\d\s*교시|\d)\s*$/.test(cells[0] || '') && cells.length > 1 ? cells.slice(1) : cells;
+      });
+      var count = 0;
+      rows.forEach(function (cells, i) {
+        cells.forEach(function (v, j) {
+          if (put(startR + i, startC + j, v.trim())) count++;
+        });
+      });
+      return count;
+    }
+
+    /* ---------- 선생님: 기본 시간표 ---------- */
+    var ttSaved = {}; // 서버에 저장된 값 {1:[6], …, 5:[6]}
+
+    function ttInput(r, c) {
+      return $('tt-body').querySelector('input[data-r="' + r + '"][data-c="' + c + '"]');
+    }
+
+    function loadTimetable() {
+      call('getTimetable', [state.token], function (res) {
+        ttSaved = res.grid;
+        var body = $('tt-body');
+        body.innerHTML = '';
+        for (var r = 1; r <= 6; r++) {
+          var tr = document.createElement('tr');
+          var html = '<td class="ro center"><b>' + r + '</b></td>';
+          for (var c = 1; c <= 5; c++) {
+            html += '<td><input data-r="' + r + '" data-c="' + c + '" value="' + esc(ttSaved[c][r - 1]) + '" autocomplete="off"></td>';
+          }
+          tr.innerHTML = html;
+          body.appendChild(tr);
+        }
+        refreshTt();
+        renderOverrideList(res.overrideDates);
+        if (!$('day-date').value) $('day-date').value = localDate();
+        loadDay();
+      });
+    }
+
+    function refreshTt() {
+      var changed = 0;
+      $('tt-body').querySelectorAll('input').forEach(function (inp) {
+        var diff = inp.value.trim() !== (ttSaved[inp.dataset.c][inp.dataset.r - 1] || '');
+        inp.parentNode.classList.toggle('changed', diff);
+        if (diff) changed++;
+      });
+      $('tt-summary').textContent = changed ? '저장 안 됨: ' + changed + '칸 바뀜' : '';
+      $('btn-tt-save').disabled = !changed;
+    }
+
+    $('tt-body').addEventListener('input', refreshTt);
+    $('tt-body').addEventListener('paste', function (ev) {
+      var t = ev.target;
+      if (!t.matches('input')) return;
+      var text = (ev.clipboardData || window.clipboardData).getData('text');
+      if (text.indexOf('\t') < 0 && text.indexOf('\n') < 0) return; // 한 칸은 보통 붙여넣기
+      ev.preventDefault();
+      var n = pasteBlock(text, Number(t.dataset.r), Number(t.dataset.c), function (r, c, v) {
+        var inp = ttInput(r, c);
+        if (!inp) return false;
+        inp.value = v;
+        return true;
+      });
+      refreshTt();
+      setMsg($('tt-msg'), 'ok', n + '칸을 넣었어요. 확인한 뒤 저장을 눌러 주세요.');
+    });
+    $('tt-body').addEventListener('keydown', function (ev) {
+      var t = ev.target;
+      if (!t.matches('input')) return;
+      var r = Number(t.dataset.r), c = Number(t.dataset.c);
+      var moves = { Enter: [1, 0], ArrowDown: [1, 0], ArrowUp: [-1, 0] };
+      if (!moves[ev.key]) return;
+      ev.preventDefault();
+      var next = ttInput(r + moves[ev.key][0], c + moves[ev.key][1]);
+      if (next) next.focus();
+    });
+
+    $('btn-tt-save').addEventListener('click', function () {
+      var grid = {};
+      for (var c = 1; c <= 5; c++) {
+        grid[c] = [];
+        for (var r = 1; r <= 6; r++) grid[c].push(ttInput(r, c).value.trim());
+      }
+      call('saveDefaultTimetable', [state.token, grid], function () {
+        ttSaved = grid;
+        refreshTt();
+        setMsg($('tt-msg'), 'ok', '기본 시간표를 저장했어요!');
+        loadDay();
+      }, function (m) { setMsg($('tt-msg'), 'err', m); });
+    });
+
+    /* ---------- 선생님: 날짜별로 바꾸기 ---------- */
+    function dayInput(r) {
+      return $('day-body').querySelector('input[data-r="' + r + '"]');
+    }
+
+    function loadDay() {
+      var date = $('day-date').value;
+      if (!date) return;
+      call('getDayTimetable', [state.token, date], function (d) {
+        var body = $('day-body');
+        body.innerHTML = '';
+        d.subjects.forEach(function (s, i) {
+          var tr = document.createElement('tr');
+          tr.innerHTML = '<td class="ro center"><b>' + (i + 1) + '</b></td>' +
+            '<td><input data-r="' + (i + 1) + '" value="' + esc(s) + '" autocomplete="off"></td>';
+          body.appendChild(tr);
+        });
+        var label = $('day-label');
+        label.textContent = dateText(d.date, d.weekdayName) + ' · ' + (d.isOverride ? '이 날만 바뀐 시간표' : '기본 시간표');
+        label.className = 'tag' + (d.isOverride ? '' : ' on');
+        $('btn-day-clear').classList.toggle('hidden', !d.isOverride);
+      });
+    }
+
+    $('day-date').addEventListener('change', function () {
+      setMsg($('day-msg'));
+      loadDay();
+    });
+    $('day-body').addEventListener('paste', function (ev) {
+      var t = ev.target;
+      var text = (ev.clipboardData || window.clipboardData).getData('text');
+      if (!t.matches('input') || text.indexOf('\n') < 0) return;
+      ev.preventDefault();
+      pasteBlock(text, Number(t.dataset.r), 1, function (r, c, v) {
+        var inp = dayInput(r);
+        if (!inp || c !== 1) return false;
+        inp.value = v;
+        return true;
+      });
+    });
+    $('day-body').addEventListener('keydown', function (ev) {
+      var t = ev.target;
+      if (!t.matches('input') || ['Enter', 'ArrowDown', 'ArrowUp'].indexOf(ev.key) < 0) return;
+      ev.preventDefault();
+      var next = dayInput(Number(t.dataset.r) + (ev.key === 'ArrowUp' ? -1 : 1));
+      if (next) next.focus();
+    });
+
+    $('btn-day-save').addEventListener('click', function () {
+      var date = $('day-date').value;
+      var subjects = [];
+      for (var r = 1; r <= 6; r++) subjects.push(dayInput(r).value.trim());
+      call('saveDayOverride', [state.token, date, subjects], function (res) {
+        setMsg($('day-msg'), 'ok', dateText(date) + ' 시간표를 바꿨어요. 학생 화면에도 이 시간표가 나와요.');
+        renderOverrideList(res.overrideDates);
+        loadDay();
+      }, function (m) { setMsg($('day-msg'), 'err', m); });
+    });
+
+    $('btn-day-clear').addEventListener('click', function () {
+      var date = $('day-date').value;
+      if (!confirm(dateText(date) + '을(를) 기본 시간표로 되돌릴까요?')) return;
+      call('clearDayOverride', [state.token, date], function (res) {
+        setMsg($('day-msg'), 'ok', '기본 시간표로 되돌렸어요.');
+        renderOverrideList(res.overrideDates);
+        loadDay();
+      }, function (m) { setMsg($('day-msg'), 'err', m); });
+    });
+
+    function renderOverrideList(list) {
+      var box = $('override-list');
+      box.innerHTML = '';
+      if (!list.length) {
+        box.innerHTML = '<span class="hint">아직 없어요.</span>';
+        return;
+      }
+      list.forEach(function (o) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip';
+        b.textContent = dateText(o.date, o.weekdayName);
+        b.addEventListener('click', function () { $('day-date').value = o.date; loadDay(); });
+        box.appendChild(b);
+      });
+    }
+
+    /* ---------- 선생님: 알림 ---------- */
+    function loadNotices() {
+      if (!$('notice-date').value) $('notice-date').value = localDate();
+      call('listNotices', [state.token], function (list) {
+        var box = $('notice-list');
+        box.innerHTML = '';
+        if (!list.length) box.innerHTML = '<p class="hint">아직 올린 알림이 없어요.</p>';
+        var today = localDate();
+        list.forEach(function (n) {
+          var row = document.createElement('div');
+          row.className = 'notice-row';
+          var when = n.date === today ? '오늘' : dateText(n.date) + (n.date > today ? ' (예정)' : '');
+          row.innerHTML = '<div class="notice' + (n.date < today ? ' old' : '') + '"><span class="when">' + when + '</span>' +
+            esc(n.content) + '</div><button type="button" class="light small">지우기</button>';
+          row.querySelector('button').addEventListener('click', function () {
+            if (!confirm('이 알림을 지울까요?\n\n' + n.content)) return;
+            call('deleteNotice', [state.token, n.id], loadNotices);
+          });
+          box.appendChild(row);
+        });
+      });
+    }
+
+    $('btn-notice-add').addEventListener('click', function () {
+      var msg = $('notice-msg');
+      call('addNotice', [state.token, $('notice-date').value, $('notice-content').value], function () {
+        $('notice-content').value = '';
+        setMsg(msg, 'ok', '알림을 올렸어요!');
+        loadNotices();
+      }, function (m) { setMsg(msg, 'err', m); });
+    });
 
     /* ---------- 시작 ---------- */
     call('getAppState', [], function (s) {

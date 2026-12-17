@@ -3,7 +3,8 @@
 
 /**
  * 하루 기록장 - Apps Script 버전
- * 2단계: 로그인 (처음 학급 설정, 교사·학생 로그인, 학생 명단 붙여넣기, 첫 로그인 때 이름·비밀번호 정하기)
+ * 2단계: 로그인 (처음 학급 설정, 교사·학생 로그인, 학생 명단 표, 첫 로그인 때 이름·비밀번호 정하기)
+ * 3단계: 시간표(기본·날짜별 변경)와 학급 알림, 학생 첫 화면
  *
  * 이 스크립트는 구글 시트에 붙어 있는(시트 메뉴 > 확장 프로그램 > Apps Script) 스크립트다.
  * 데이터는 모두 이 시트의 탭에 저장된다. 시트 파일은 절대 학생에게 공유하지 않는다.
@@ -365,6 +366,144 @@ function resetStudentPassword(token, number) {
 }
 
 
+/* ----- 3단계: 시간표·알림 ----- */
+
+var WEEKDAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+var PERIODS = 6;
+
+/**
+ * 오늘 화면 (학생 첫 화면): 오늘 날짜, 오늘 시간표, 학급 알림
+ * 선생님도 불러서 '학생 화면 미리 보기'에 쓸 수 있다.
+ */
+function getHome(token) {
+  var me = requireUser_(token, null);
+  var today = today_();
+  var day = dayTimetable_(me.class_code, today);
+  var from = addDays_(today, -6);
+  var notices = readAll_('notices')
+    .filter(function (n) { return n.class_code === me.class_code && n.date <= today && n.date >= from; })
+    .sort(function (a, b) { return (b.date + b.created_at).localeCompare(a.date + a.created_at); })
+    .map(function (n) { return { date: n.date, content: n.content, isToday: n.date === today }; });
+  return {
+    date: today,
+    weekdayName: WEEKDAY_NAMES[weekdayOf_(today)],
+    periods: day.periods,
+    isOverride: day.isOverride,
+    notices: notices
+  };
+}
+
+/** [교사] 기본 시간표(월~금 × 1~6교시)와 앞으로 바뀌는 날짜 목록 */
+function getTimetable(token) {
+  var teacher = requireUser_(token, 'teacher');
+  var grid = {};
+  for (var w = 1; w <= 5; w++) grid[w] = emptyPeriods_();
+  readAll_('timetable_default').forEach(function (r) {
+    if (r.class_code !== teacher.class_code) return;
+    var w = Number(r.weekday), p = Number(r.period);
+    if (w >= 1 && w <= 5 && p >= 1 && p <= PERIODS) grid[w][p - 1] = r.subject;
+  });
+  return { grid: grid, overrideDates: overrideDates_(teacher.class_code, today_()) };
+}
+
+/** [교사] 기본 시간표 저장. grid = {1: [6개 과목], ..., 5: [...]} (빈칸 = 수업 없음) */
+function saveDefaultTimetable(token, grid) {
+  var teacher = requireUser_(token, 'teacher');
+  var rows = [];
+  for (var w = 1; w <= 5; w++) {
+    var day = (grid && grid[w]) || [];
+    for (var p = 1; p <= PERIODS; p++) {
+      var subject = cleanSubject_(day[p - 1]);
+      if (subject) rows.push({ class_code: teacher.class_code, weekday: w, period: p, subject: subject });
+    }
+  }
+  return withLock_(function () {
+    rewriteRows_('timetable_default', function (r) { return r.class_code === teacher.class_code; }, rows);
+    return { saved: rows.length };
+  });
+}
+
+/** [교사] 특정 날짜의 시간표 (바뀐 시간표가 있으면 그것, 없으면 기본) */
+function getDayTimetable(token, date) {
+  var teacher = requireUser_(token, 'teacher');
+  date = checkDate_(date);
+  var day = dayTimetable_(teacher.class_code, date);
+  return {
+    date: date, weekdayName: WEEKDAY_NAMES[weekdayOf_(date)],
+    subjects: day.periods.map(function (x) { return x.subject; }),
+    isOverride: day.isOverride
+  };
+}
+
+/**
+ * [교사] 이 날만 시간표 바꾸기. subjects = 6개 (빈칸 = 그 교시 수업 없음)
+ * 저장하면 그날은 기본 시간표 대신 이 시간표가 통째로 쓰인다.
+ */
+function saveDayOverride(token, date, subjects) {
+  var teacher = requireUser_(token, 'teacher');
+  date = checkDate_(date);
+  var rows = [];
+  for (var p = 1; p <= PERIODS; p++) {
+    // 빈 교시도 한 줄로 저장해야 "이 날은 바뀐 시간표"라는 표시가 남는다
+    rows.push({ class_code: teacher.class_code, date: date, period: p, subject: cleanSubject_((subjects || [])[p - 1]) });
+  }
+  return withLock_(function () {
+    rewriteRows_('timetable_override', function (r) {
+      return r.class_code === teacher.class_code && r.date === date;
+    }, rows);
+    return { date: date, overrideDates: overrideDates_(teacher.class_code, today_()) };
+  });
+}
+
+/** [교사] 바꾼 날짜를 기본 시간표로 되돌리기 */
+function clearDayOverride(token, date) {
+  var teacher = requireUser_(token, 'teacher');
+  date = checkDate_(date);
+  return withLock_(function () {
+    rewriteRows_('timetable_override', function (r) {
+      return r.class_code === teacher.class_code && r.date === date;
+    }, []);
+    return { date: date, overrideDates: overrideDates_(teacher.class_code, today_()) };
+  });
+}
+
+/** [교사] 최근·예정 알림 목록 */
+function listNotices(token) {
+  var teacher = requireUser_(token, 'teacher');
+  var from = addDays_(today_(), -30);
+  return readAll_('notices')
+    .filter(function (n) { return n.class_code === teacher.class_code && n.date >= from; })
+    .sort(function (a, b) { return (b.date + b.created_at).localeCompare(a.date + a.created_at); })
+    .map(function (n) { return { id: n.notice_id, date: n.date, content: n.content }; });
+}
+
+/** [교사] 알림 올리기. date = 학생에게 보일 날짜 (오늘 또는 미리 올려 두는 날) */
+function addNotice(token, date, content) {
+  var teacher = requireUser_(token, 'teacher');
+  date = checkDate_(date);
+  content = clean_(content);
+  if (!content) throw new Error('알림 내용을 적어 주세요.');
+  if (content.length > 500) throw new Error('알림은 500자까지 쓸 수 있어요.');
+  return withLock_(function () {
+    appendRow_('notices', {
+      notice_id: Utilities.getUuid().slice(0, 8), class_code: teacher.class_code,
+      date: date, content: content, created_at: now_()
+    });
+    return true;
+  });
+}
+
+/** [교사] 알림 지우기 (잘못 올린 알림) */
+function deleteNotice(token, noticeId) {
+  var teacher = requireUser_(token, 'teacher');
+  return withLock_(function () {
+    rewriteRows_('notices', function (n) {
+      return n.class_code === teacher.class_code && n.notice_id === String(noticeId);
+    }, []);
+    return true;
+  });
+}
+
 /* =====================================================================
  * 4. 내부용 함수 (이름이 _ 로 끝남 → 화면에서 부를 수 없음)
  * ===================================================================== */
@@ -505,6 +644,92 @@ function checkNewPassword_(me, newPassword) {
   if (newPassword.length < min) throw new Error('새 비밀번호는 ' + min + '자 이상으로 정해 주세요.');
   if (newPassword === INITIAL_PASSWORD) throw new Error('1234는 쓸 수 없어요. 나만 아는 비밀번호로 정해 주세요.');
   if (hash_(newPassword, me.salt) === me.password_hash) throw new Error('지금 비밀번호와 다른 비밀번호로 정해 주세요.');
+}
+
+/* ----- 시간표·날짜 내부용 ----- */
+
+function emptyPeriods_() {
+  var a = [];
+  for (var i = 0; i < PERIODS; i++) a.push('');
+  return a;
+}
+
+/** 그날 시간표: 바뀐 시간표(override)가 있으면 그것, 없으면 요일별 기본 시간표 */
+function dayTimetable_(classCode, date) {
+  var subjects = emptyPeriods_();
+  var overrides = readAll_('timetable_override').filter(function (r) {
+    return r.class_code === classCode && r.date === date;
+  });
+  var isOverride = overrides.length > 0;
+  if (isOverride) {
+    overrides.forEach(function (r) {
+      var p = Number(r.period);
+      if (p >= 1 && p <= PERIODS) subjects[p - 1] = r.subject;
+    });
+  } else {
+    var w = weekdayOf_(date);
+    readAll_('timetable_default').forEach(function (r) {
+      var p = Number(r.period);
+      if (r.class_code === classCode && Number(r.weekday) === w && p >= 1 && p <= PERIODS) subjects[p - 1] = r.subject;
+    });
+  }
+  return {
+    isOverride: isOverride,
+    periods: subjects.map(function (s, i) { return { period: i + 1, subject: s }; })
+  };
+}
+
+/** 오늘 이후로 시간표가 바뀌는 날짜 목록 */
+function overrideDates_(classCode, fromDate) {
+  var seen = {};
+  readAll_('timetable_override').forEach(function (r) {
+    if (r.class_code === classCode && r.date >= fromDate) seen[r.date] = true;
+  });
+  return Object.keys(seen).sort().map(function (d) {
+    return { date: d, weekdayName: WEEKDAY_NAMES[weekdayOf_(d)] };
+  });
+}
+
+/** 탭에서 조건에 맞는 줄을 지우고 새 줄을 넣는다 (나머지 줄은 그대로) */
+function rewriteRows_(name, removeTest, newObjs) {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  var headers = SHEETS[name];
+  var keep = readAll_(name).filter(function (r) { return !removeTest(r); });
+  var last = sh.getLastRow();
+  if (last > 1) sh.getRange(2, 1, last - 1, headers.length).clearContent();
+  appendRows_(name, keep.concat(newObjs));
+}
+
+function today_() {
+  return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+}
+
+function checkDate_(date) {
+  date = clean_(date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('날짜를 다시 골라 주세요.');
+  return date;
+}
+
+/** 'yyyy-MM-dd' → 요일 숫자 (0=일, 1=월 … 6=토) */
+function weekdayOf_(date) {
+  var p = date.split('-').map(Number);
+  return new Date(p[0], p[1] - 1, p[2]).getDay();
+}
+
+function addDays_(date, n) {
+  var p = date.split('-').map(Number);
+  var d = new Date(p[0], p[1] - 1, p[2] + n);
+  return d.getFullYear() + '-' + pad2_(d.getMonth() + 1) + '-' + pad2_(d.getDate());
+}
+
+function pad2_(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+function cleanSubject_(v) {
+  var s = clean_(v);
+  if (s.length > 30) throw new Error('과목·주제는 30자까지 쓸 수 있어요: ' + s.slice(0, 10) + '…');
+  return s;
 }
 
 function now_() {
