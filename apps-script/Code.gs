@@ -16,6 +16,8 @@
  */
 
 var APP_NAME = '하루 기록장';
+// 탭 아이콘(파비콘). 공개 GitHub 저장소의 그림 주소 (.png로 끝나야 함)
+var FAVICON_URL = 'https://raw.githubusercontent.com/kim-honey/daily-classnote/main/assets/favicon-192.png';
 var TZ = 'Asia/Seoul';
 var SESSION_SECONDS = 6 * 60 * 60; // 로그인 유지 시간: 6시간 (구글 캐시 최대값)
 var MAX_FAILS = 5;                  // 비밀번호를 이만큼 틀리면
@@ -62,6 +64,7 @@ var DEFAULT_PROMPTS = [
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle(APP_NAME)
+    .setFaviconUrl(FAVICON_URL)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
