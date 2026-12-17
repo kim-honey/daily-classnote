@@ -783,6 +783,130 @@ function notesOf_(teacher, st) {
     .map(function (n) { return { id: n.note_id, date: n.date, content: n.content }; });
 }
 
+/* ===================== 8단계: 모아 보기 ===================== */
+
+/** 볼 학생: 학생은 자기 자신, 교사는 번호로 고른 우리 반 학생 */
+function viewTarget_(token, studentNumber) {
+  var me = requireUser_(token, null);
+  if (me.role === 'student') return { me: me, st: me };
+  return { me: me, st: classStudent_(me, studentNumber) };
+}
+
+/** 여러 날 시간표를 한 번에 읽는 도구 (시트를 날마다 다시 읽지 않게) */
+function timetableReader_(classCode) {
+  var defaults = {}, overrides = {};
+  readAll_('timetable_default').forEach(function (r) {
+    if (r.class_code !== classCode) return;
+    (defaults[r.weekday] = defaults[r.weekday] || {})[r.period] = r.subject;
+  });
+  readAll_('timetable_override').forEach(function (r) {
+    if (r.class_code !== classCode) return;
+    (overrides[r.date] = overrides[r.date] || {})[r.period] = r.subject;
+  });
+  return function (date) {
+    var src = overrides[date] || defaults[String(weekdayOf_(date))] || {};
+    var out = [];
+    for (var p = 1; p <= PERIODS; p++) out.push({ period: p, subject: src[p] || src[String(p)] || '' });
+    return out;
+  };
+}
+
+/** 기간 안의 한 학생 기록을 날짜별로 모은다 */
+function recordsByDate_(studentId, from, to) {
+  var by = {};
+  function day(d) { return by[d] = by[d] || { periods: {}, morning: null, reflection: null, attendance: '' }; }
+  function inRange(r) { return r.student_id === studentId && r.date >= from && r.date <= to; }
+  readAll_('period_records').forEach(function (r) {
+    if (inRange(r)) day(r.date).periods[r.period] = { subject: r.subject, learned: r.learned, understanding: r.understanding };
+  });
+  readAll_('morning_records').forEach(function (r) {
+    if (inRange(r)) day(r.date).morning = { mood: r.mood, goal: r.goal, activity: r.activity };
+  });
+  readAll_('reflections').forEach(function (r) {
+    if (inRange(r)) day(r.date).reflection = { content: r.content };
+  });
+  readAll_('attendance').forEach(function (r) {
+    if (inRange(r)) day(r.date).attendance = r.status;
+  });
+  return by;
+}
+
+/** 그날 수업 목록: 시간표 과목, 시간표가 비었으면 기록에 남은 과목 */
+function lessonsOf_(timetable, rec) {
+  return timetable.map(function (p) {
+    var r = rec ? rec.periods[p.period] : null;
+    return { period: p.period, subject: p.subject || (r ? r.subject : ''), record: r || null };
+  }).filter(function (p) { return p.subject; });
+}
+
+/** 달력: month = 'yyyy-MM' (빈칸이면 이번 달) */
+function getMonth(token, month, studentNumber) {
+  var t = viewTarget_(token, studentNumber);
+  var today = today_();
+  month = clean_(month) || today.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('달을 다시 골라 주세요.');
+  if (month > today.slice(0, 7)) month = today.slice(0, 7);
+  var first = month + '-01';
+  var last = addDays_(addDays_(first, 32).slice(0, 7) + '-01', -1);
+  var tt = timetableReader_(t.st.class_code);
+  var recs = recordsByDate_(t.st.user_id, first, last);
+  var days = [];
+  for (var d = first; d <= last; d = addDays_(d, 1)) {
+    var rec = recs[d];
+    var lessons = lessonsOf_(tt(d), rec);
+    var done = lessons.filter(function (l) { return l.record; }).length;
+    days.push({
+      date: d, weekday: weekdayOf_(d), future: d > today,
+      mood: rec && rec.morning ? rec.morning.mood : '',
+      lessons: lessons.length, done: done,
+      reflection: !!(rec && rec.reflection),
+      attendance: rec ? rec.attendance : ''
+    });
+  }
+  return { month: month, today: today, thisMonth: today.slice(0, 7), days: days };
+}
+
+/** 주간 돌아보기: date가 들어 있는 주(월~금) */
+function getWeek(token, date, studentNumber) {
+  var t = viewTarget_(token, studentNumber);
+  var today = today_();
+  var d = recordDate_(date, today);
+  var w = weekdayOf_(d);
+  var monday = addDays_(d, w === 0 ? -6 : 1 - w);
+  var friday = addDays_(monday, 4);
+  var tt = timetableReader_(t.st.class_code);
+  var recs = recordsByDate_(t.st.user_id, monday, friday);
+  var counts = { '😀': 0, '😐': 0, '😵': 0 };
+  var hard = [], bySubject = {};
+  var days = [];
+  for (var i = 0; i < 5; i++) {
+    var day = addDays_(monday, i);
+    var rec = recs[day];
+    var lessons = day > today ? [] : lessonsOf_(tt(day), rec);
+    lessons.forEach(function (l) {
+      if (!l.record) return;
+      var u = l.record.understanding;
+      if (counts.hasOwnProperty(u)) counts[u]++;
+      if (u === '😵') hard.push({ date: day, weekdayName: WEEKDAY_NAMES[weekdayOf_(day)], period: l.period, subject: l.subject, learned: l.record.learned });
+      (bySubject[l.subject] = bySubject[l.subject] || []).push(u);
+    });
+    days.push({
+      date: day, weekdayName: WEEKDAY_NAMES[weekdayOf_(day)], future: day > today,
+      attendance: rec ? rec.attendance : '',
+      morning: rec ? rec.morning : null,
+      lessons: lessons,
+      reflection: rec && rec.reflection ? rec.reflection.content : ''
+    });
+  }
+  return {
+    monday: monday, friday: friday, today: today,
+    isThisWeek: today >= monday && today <= addDays_(monday, 6),
+    student: t.me.role === 'teacher' ? { number: Number(t.st.number), realName: t.st.real_name, nickname: t.st.nickname } : null,
+    days: days, counts: counts, hard: hard,
+    bySubject: Object.keys(bySubject).map(function (k) { return { subject: k, emojis: bySubject[k] }; })
+  };
+}
+
 /* ===================== 6단계: 지난 기록과 변경 이력 ===================== */
 
 /** 기록할 날짜: 빈칸이면 오늘. 앞으로 올 날짜는 안 됨 */

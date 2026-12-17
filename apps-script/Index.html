@@ -227,6 +227,40 @@
     .note-item { background: #f7f5ff; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; white-space: pre-wrap; }
     .note-item .when { font-size: 12px; color: #6a5aa0; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
     .att-banner { background: #eef3fb; color: #2d4a7a; border-radius: 14px; padding: 12px 16px; margin-bottom: 16px; font-weight: 600; }
+    /* 8단계: 모아 보기 */
+    .bottomnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; background: #fff; border-top: 1px solid #eadfcc; display: flex; justify-content: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 16px rgba(120, 90, 40, .08); }
+    .bottomnav button { flex: 1; max-width: 240px; background: none; color: #8a7a62; font-size: 16px; font-weight: 700; padding: 10px 4px; border-radius: 12px; }
+    .bottomnav button.on { background: #fff3dc; color: #c27410; }
+    #s-student { padding-bottom: 96px; }
+    .cal-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .cal-head h2 { margin: 0; white-space: nowrap; }
+    .cal-head button { white-space: nowrap; flex: 0 0 auto; }
+    .cal { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+    .cal .wd { text-align: center; font-size: 13px; font-weight: 700; color: #a08c6c; padding-bottom: 2px; }
+    .cal .day { background: #fffaf0; border: 2px solid #f1e6d2; border-radius: 12px; min-height: 64px; padding: 4px 2px; text-align: center; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+    .cal .day .n { font-size: 13px; font-weight: 700; color: #6b5a40; }
+    .cal .day .m { font-size: 24px; line-height: 1.1; }
+    .cal .day .m.none { color: #d8ccb6; font-size: 18px; }
+    .cal .day .tag { font-size: 11px; font-weight: 700; color: #7a6a55; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .cal .day.blank { background: none; border: none; cursor: default; }
+    .cal .day.future { opacity: .4; cursor: default; }
+    .cal .day.today { border-color: #f0a030; }
+    .cal .day.sel { background: #fff0cf; }
+    .rv-sum { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+    .rv-sum span { background: #f6f3ee; border-radius: 10px; padding: 6px 12px; font-size: 18px; font-weight: 700; color: #5b4a33; }
+    .rv-hard { background: #fff1ee; border-radius: 14px; padding: 12px 14px; margin-top: 12px; }
+    .rv-hard h3, .rv-subj h3 { font-size: 16px; margin: 0 0 6px; }
+    .rv-hard li { margin: 4px 0; }
+    .rv-subj { margin-top: 12px; }
+    .rv-subj .row1 { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
+    .rv-subj .row1 b { flex: 0 0 52px; }
+    .rv-subj .row1 span { font-size: 20px; letter-spacing: 2px; }
+    .rv-day { border-top: 1px solid #f0e9dc; padding: 12px 0 6px; }
+    .rv-day h3 { font-size: 16px; margin: 0 0 6px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .rv-day .mood { font-size: 22px; }
+    .rv-day .goal { color: #6b5a40; margin: 2px 0 6px; }
+    .rv-day .refl { background: #f7f5ff; border-radius: 10px; padding: 8px 10px; margin-top: 6px; white-space: pre-wrap; }
+    #rv-bg .modal { max-width: 560px; }
     #busy { z-index: 20; }
     #busy {
       position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
@@ -333,6 +367,7 @@
       <span class="who" id="student-who"></span>
       <button class="light small" data-logout>나가기</button>
     </div>
+    <div id="sv-today">
     <div class="card center">
       <h1 id="student-hello"></h1>
       <p class="sub" id="student-date" style="margin:0"></p>
@@ -388,7 +423,45 @@
       <div class="msg" id="r-msg"></div>
       <button type="button" class="histbtn hidden" id="r-hist">🕘 변경 이력 보기</button>
     </div>
+    </div><!-- /sv-today -->
+
+    <div id="sv-review" class="hidden"></div>
+
+    <nav class="bottomnav" id="s-nav">
+      <button type="button" class="on" data-sv="sv-today">📝 오늘 기록</button>
+      <button type="button" data-sv="sv-review">📆 모아 보기</button>
+    </nav>
   </section>
+
+  <!-- 모아 보기 (학생 화면에 들어가거나, 선생님 팝업으로 옮겨 쓴다) -->
+  <div id="review" class="hidden">
+    <div class="card">
+      <div class="cal-head">
+        <button type="button" class="light small" id="cal-prev">◀</button>
+        <h2 id="cal-title"></h2>
+        <button type="button" class="light small" id="cal-next">▶</button>
+      </div>
+      <div class="cal" id="cal"></div>
+      <p class="hint" style="margin-bottom:0">날짜를 누르면 그 주를 아래에서 돌아볼 수 있어요.</p>
+    </div>
+    <div class="card" id="week-card">
+      <div class="cal-head">
+        <button type="button" class="light small" id="wk-prev">◀ 지난주</button>
+        <h2 id="wk-title" style="font-size:18px"></h2>
+        <button type="button" class="light small" id="wk-next">다음주 ▶</button>
+      </div>
+      <div id="wk-body"></div>
+    </div>
+  </div>
+
+  <!-- 선생님: 학생 모아 보기 팝업 -->
+  <div id="rv-bg" class="modal-bg hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rv-title">
+      <h2 id="rv-title"></h2>
+      <div id="rv-slot"></div>
+      <div class="actions"><button type="button" class="light" id="rv-close">닫기</button></div>
+    </div>
+  </div>
 
   <!-- 선생님 화면 -->
   <section id="s-teacher" class="wrap wide hidden">
@@ -581,6 +654,7 @@
     <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="sd-title">
       <div class="row" style="justify-content:space-between">
         <button type="button" class="light small" id="sd-prev">◀ 앞 번호</button>
+        <button type="button" class="small" id="sd-review">📆 모아 보기</button>
         <button type="button" class="light small" id="sd-next">뒤 번호 ▶</button>
       </div>
       <h2 id="sd-title" style="margin-top:12px"></h2>
@@ -727,6 +801,9 @@
       $('student-hello').textContent = '🌱 ' + u.displayName + ' 친구, 안녕하세요!';
       $('student-date').textContent = '오늘은 ' + todayText();
       showScreen('s-student');
+      $('sv-today').classList.remove('hidden');
+      $('sv-review').classList.add('hidden');
+      document.querySelectorAll('#s-nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.sv === 'sv-today'); });
       loadHome();
     }
 
@@ -1736,6 +1813,151 @@
     function closeStudentDay() { $('sd-bg').classList.add('hidden'); loadClassDay(); }
     $('sd-close').addEventListener('click', closeStudentDay);
     $('sd-bg').addEventListener('click', function (e) { if (e.target === this) closeStudentDay(); });
+
+    /* ---------- 모아 보기: 달력 + 주간 돌아보기 ---------- */
+    var rv = { number: null, month: '', week: '', today: '', thisMonth: '' };
+    var WD = ['월', '화', '수', '목', '금'];
+
+    function openReview(number, date) {
+      rv.number = number || null;
+      rv.week = date || '';
+      rv.month = date ? date.slice(0, 7) : '';
+      loadMonth(rv.month);
+      loadWeek(rv.week);
+    }
+    function loadMonth(month) {
+      call('getMonth', [state.token, month || '', rv.number], function (m) {
+        rv.month = m.month;
+        rv.today = m.today;
+        rv.thisMonth = m.thisMonth;
+        var p = m.month.split('-');
+        $('cal-title').textContent = p[0] + '년 ' + Number(p[1]) + '월';
+        $('cal-next').disabled = m.month >= m.thisMonth;
+        var box = $('cal');
+        box.innerHTML = WD.map(function (w) { return '<div class="wd">' + w + '</div>'; }).join('');
+        var col = 0;
+        m.days.forEach(function (d) {
+          if (d.weekday === 0 || d.weekday === 6) return;
+          for (; col < d.weekday - 1; col++) box.insertAdjacentHTML('beforeend', '<div class="day blank"></div>');
+          var full = d.lessons > 0 && d.done === d.lessons;
+          var tag = d.attendance ? d.attendance.replace('교외체험학습', '체험') : (full ? '🎉' : (d.lessons && !d.future ? d.done + '/' + d.lessons : ''));
+          var el = document.createElement('div');
+          el.className = 'day' + (d.future ? ' future' : '') + (d.date === m.today ? ' today' : '');
+          el.dataset.date = d.date;
+          el.innerHTML = '<span class="n">' + Number(d.date.slice(8)) + '</span>' +
+            (d.mood ? '<span class="m">' + esc(d.mood) + '</span>' : '<span class="m none">·</span>') +
+            '<span class="tag">' + esc(tag) + '</span>';
+          if (!d.future) el.addEventListener('click', function () { loadWeek(d.date, true); });
+          box.appendChild(el);
+          col = d.weekday % 5;
+        });
+        markWeek();
+      });
+    }
+    function markWeek() {
+      var mon = rv.monday || '', fri = rv.friday || '';
+      document.querySelectorAll('#cal .day[data-date]').forEach(function (el) {
+        el.classList.toggle('sel', el.dataset.date >= mon && el.dataset.date <= fri);
+      });
+    }
+    function loadWeek(date, scroll) {
+      call('getWeek', [state.token, date || '', rv.number], function (w) {
+        rv.monday = w.monday;
+        rv.friday = w.friday;
+        rv.week = w.monday;
+        $('wk-title').textContent = w.isThisWeek ? '이번 주 돌아보기' : dateText(w.monday) + ' ~ ' + dateText(w.friday);
+        $('wk-next').disabled = w.isThisWeek;
+        renderWeek(w);
+        if (w.monday.slice(0, 7) !== rv.month && w.friday.slice(0, 7) !== rv.month) loadMonth(w.friday <= rv.today ? w.friday.slice(0, 7) : w.monday.slice(0, 7));
+        else markWeek();
+        if (scroll) $('week-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+    function renderWeek(w) {
+      var c = w.counts, total = c['😀'] + c['😐'] + c['😵'];
+      var h = total ? '<div class="rv-sum"><span>😀 ' + c['😀'] + '</span><span>😐 ' + c['😐'] + '</span><span>😵 ' + c['😵'] + '</span></div>'
+        : '<p class="hint">이 주에는 아직 교시 기록이 없어요.</p>';
+      if (w.hard.length) {
+        h += '<div class="rv-hard"><h3>😵 다시 볼 수업</h3><ul style="margin:0;padding-left:18px">' + w.hard.map(function (x) {
+          return '<li>' + x.weekdayName + ' ' + x.period + '교시 <b>' + esc(x.subject) + '</b> ' + esc(x.learned) + '</li>';
+        }).join('') + '</ul></div>';
+      }
+      if (w.bySubject.length) {
+        h += '<div class="rv-subj"><h3>📚 과목별 이해도</h3>' + w.bySubject.map(function (x) {
+          return '<div class="row1"><b>' + esc(x.subject) + '</b><span>' + x.emojis.map(esc).join('') + '</span></div>';
+        }).join('') + '</div>';
+      }
+      w.days.forEach(function (d) {
+        if (d.future) return;
+        var m = d.morning;
+        h += '<div class="rv-day"><h3><span>' + dateText(d.date, d.weekdayName) +
+          (d.attendance ? ' <span class="att' + (NO_RECORD[d.attendance] ? ' no' : '') + '">' + esc(d.attendance) + '</span>' : '') +
+          (m ? ' <span class="mood">' + esc(m.mood) + '</span>' : '') + '</span>' +
+          (rv.number ? '' : '<button type="button" class="histbtn" data-go="' + d.date + '">✏️ 고치기</button>') + '</h3>';
+        if (m && m.goal) h += '<p class="goal">🌅 ' + esc(m.goal) + '</p>';
+        var skip = NO_RECORD[d.attendance];
+        var shown = skip ? d.lessons.filter(function (l) { return l.record; }) : d.lessons;
+        if (skip && !shown.length) h += '<p class="sd-empty" style="margin:0">기록하지 않아도 되는 날이에요.</p>';
+        else if (!d.lessons.length) h += '<p class="sd-empty" style="margin:0">수업이 없는 날이에요.</p>';
+        shown.forEach(function (l) {
+          h += '<div class="sd-line"><span class="no">' + l.period + '교시</span><span class="tx"><b>' + esc(l.subject) + '</b> ' +
+            (l.record ? esc(l.record.learned) : '<span class="sd-empty">안 썼어요</span>') + '</span>' +
+            (l.record ? '<span class="em">' + esc(l.record.understanding) + '</span>' : '') + '</div>';
+        });
+        if (d.reflection) h += '<div class="refl">🌙 ' + esc(d.reflection) + '</div>';
+        h += '</div>';
+      });
+      var body = $('wk-body');
+      body.innerHTML = h;
+      body.querySelectorAll('[data-go]').forEach(function (b) {
+        b.addEventListener('click', function () { showStudentView('sv-today'); loadHome(b.dataset.go); });
+      });
+    }
+    $('cal-prev').addEventListener('click', function () {
+      var p = rv.month.split('-').map(Number);
+      loadMonth(p[1] === 1 ? (p[0] - 1) + '-12' : p[0] + '-' + ('0' + (p[1] - 1)).slice(-2));
+    });
+    $('cal-next').addEventListener('click', function () {
+      var p = rv.month.split('-').map(Number);
+      loadMonth(p[1] === 12 ? (p[0] + 1) + '-01' : p[0] + '-' + ('0' + (p[1] + 1)).slice(-2));
+    });
+    $('wk-prev').addEventListener('click', function () { loadWeek(shiftDate(rv.monday, -7)); });
+    $('wk-next').addEventListener('click', function () {
+      var d = shiftDate(rv.monday, 7);
+      loadWeek(d > rv.today ? rv.today : d);
+    });
+
+    /* 학생: 아래쪽 탭 */
+    function showStudentView(id) {
+      ['sv-today', 'sv-review'].forEach(function (v) { $(v).classList.toggle('hidden', v !== id); });
+      document.querySelectorAll('#s-nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.sv === id); });
+      window.scrollTo(0, 0);
+      if (id === 'sv-review') {
+        var r = $('review');
+        $('sv-review').appendChild(r);
+        r.classList.remove('hidden');
+        openReview(null, '');
+      } else if (home.date) {
+        loadHome(home.date);
+      }
+    }
+    document.querySelectorAll('#s-nav button').forEach(function (b) {
+      b.addEventListener('click', function () { showStudentView(b.dataset.sv); });
+    });
+
+    /* 선생님: 학생 팝업 → 모아 보기 */
+    $('sd-review').addEventListener('click', function () {
+      $('rv-title').textContent = '📆 ' + $('sd-title').textContent + ' 모아 보기';
+      var r = $('review');
+      $('rv-slot').appendChild(r);
+      r.classList.remove('hidden');
+      $('sd-bg').classList.add('hidden');
+      $('rv-bg').classList.remove('hidden');
+      openReview(sd.number, sd.date);
+    });
+    function closeReview() { $('rv-bg').classList.add('hidden'); $('sd-bg').classList.remove('hidden'); }
+    $('rv-close').addEventListener('click', closeReview);
+    $('rv-bg').addEventListener('click', function (e) { if (e.target === this) closeReview(); });
 
     /* ---------- 시작 ---------- */
     call('getAppState', [], function (s) {
